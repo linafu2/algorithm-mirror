@@ -1,5 +1,7 @@
 # Algorithm Mirror
 
+[![CI](https://github.com/linafu2/algorithm-mirror/actions/workflows/ci.yml/badge.svg)](https://github.com/linafu2/algorithm-mirror/actions/workflows/ci.yml)
+
 A transparent mock social feed for learning how recommendation systems work. Like, skip, or mark posts as not interested, then see exactly how those choices build a profile and shape what you see next.
 
 This is currently a **simplified simulation** for algorithmic literacy, not a replica of any real platform's algorithm.
@@ -89,6 +91,8 @@ algorithm-mirror/
 
 ## Run locally
 
+Requires Python 3.10–3.14 (CI tests both ends) and Node.js 24. Python 3.15 needs newer dependency pins (`jiter==0.16.0` has no 3.15 wheels).
+
 Use two terminals — backend first, then frontend.
 
 ### Backend (port 8000)
@@ -165,11 +169,14 @@ pip install -r requirements-dev.txt   # first time: adds pytest
 pytest -v
 ```
 
-Frontend (component + page integration, network mocked):
+Frontend (type check, lint, component + page integration with the network mocked, production build):
 
 ```bash
 cd frontend
+npm run typecheck
+npm run lint
 npm test
+npm run build
 ```
 
 End-to-end smoke test (real backend + production frontend build). The backend
@@ -184,6 +191,20 @@ npm run test:e2e
 # Options: BACKEND_PYTHON=/path/to/python (default ../backend/venv/bin/python)
 #          PLAYWRIGHT_CHANNEL=chrome     (use an installed Chrome)
 ```
+
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the commands above
+on every pull request and every push to `main`:
+
+| Job | Runs | Notes |
+|-----|------|-------|
+| Backend tests | `pytest` on Python 3.10 and 3.14 | clean install from `requirements-dev.txt` |
+| Frontend checks | `typecheck`, `lint`, `test`, `build` on Node 24 | `npm ci` from the lockfile |
+| End-to-end tests | Playwright on the real stack | runs only if both jobs above pass; traces uploaded on failure |
+
+CI needs no secrets: no test calls Claude. A newer push to the same branch
+cancels the older run.
 
 `tests/fixtures/golden_sequences.json` records the posts served by the
 pre-refactor recommender for 63 sessions; `test_api.py` replays them to prove

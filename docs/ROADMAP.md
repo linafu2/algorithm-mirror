@@ -4,7 +4,7 @@ Progress against [`PROJECT_SPEC.md`](PROJECT_SPEC.md). Status reflects **verifie
 
 Legend: ✅ done · 🟡 partial · ❌ not started · 🐞 implemented but buggy
 
-_Last updated: 2026-12-28, after M1.3 on `feature/m1.3-feed-audit-correctness` (stacked on M1.2 → M1.1). Backend: 165/165 pytest. Frontend: 47/47 Vitest, 7/7 Playwright end-to-end, `tsc` clean, `eslint` 0 errors, production build OK with no warnings._
+_Last updated: 2026-12-28, after M1.4 on `feature/m1.4-ci` (stacked on M1.3 → M1.2 → M1.1). CI workflow verified locally; its first run on GitHub Actions is pending a push. Backend: 165/165 pytest. Frontend: 47/47 Vitest, 7/7 Playwright end-to-end, `tsc` clean, `eslint` 0 errors, production build OK with no warnings._
 
 ---
 
@@ -21,7 +21,7 @@ _Last updated: 2026-12-28, after M1.3 on `feature/m1.3-feed-audit-correctness` (
 | 7 — Learned neural recommender | ❌ | – |
 | 8 — Neural explainability | ❌ | Exact tag contributions exist for the heuristic only |
 | 9 — AI literacy & evaluation | ❌ | – |
-| 10 — Deployment & documentation | 🟡 | README current; clean install works; API URL and CORS origins configurable by environment. No deployment config, CI, or privacy disclosures yet. |
+| 10 — Deployment & documentation | 🟡 | README current; clean install works; API URL and CORS origins configurable by environment; CI workflow for every check (M1.4, first hosted run pending). No deployment config or privacy disclosures yet. |
 
 ### Phase 1 checklist
 
@@ -71,6 +71,21 @@ _Last updated: 2026-12-28, after M1.3 on `feature/m1.3-feed-audit-correctness` (
 - Frontend: redesigned `FeedAudit` (narrowing headline with plain-language comparison; showed vs liked side by side; Claude section or status notice; method and limitations behind a disclosure). Verified at 1280px and 320px.
 - Tests: backend 131 → 165 (calibration, guards, degradation paths, hermetic key handling); Vitest 40 → 47; Playwright 6 → 7, and the real `/audit` metrics are now exercised end to end.
 
+### M1.4 — Continuous integration 🟡 *complete locally; first GitHub Actions run pending a push*
+
+- `.github/workflows/ci.yml`, with three jobs:
+  - backend `pytest` on Python 3.10 and 3.14 (3.15 excluded: the pinned `jiter` has no 3.15 wheels);
+  - frontend `typecheck` / `lint` / `test` / `build` on Node 24;
+  - Playwright end-to-end, run only if both pass, uploading traces on failure.
+- Read-only token, no secrets, superseded runs cancelled, per-job timeouts, pip and npm caches.
+- `npm run typecheck` script; Playwright `forbidOnly` and GitHub annotations in CI.
+- README documents the runtime versions and what CI runs.
+- Verified locally:
+  - `actionlint` reports no errors;
+  - every job's commands pass in a fresh clone with fresh Python 3.10 / 3.13 / 3.14 venvs and `npm ci` (165 pytest per version, 47 Vitest, 7 Playwright in CI mode);
+  - a committed `test.only` fails the run.
+- Not yet verified: a run on GitHub's Ubuntu runners. The lockfile contains the needed Linux native packages, but only a hosted run proves it.
+
 ### Later milestones (from spec phases)
 
 - **Phase 2:** Verify TikTok Embed Player docs and terms, add a `TikTokPlayer` component, extend `catalog.py` to video metadata with mock fallback (3 embeds, then about 40).
@@ -83,5 +98,6 @@ _Last updated: 2026-12-28, after M1.3 on `feature/m1.3-feed-audit-correctness` (
 
 - Delete or archive the stale remote branches `feature/feed-audit` (unrelated history) and `feature/recommendation-trace` (editor config only). Requires owner approval.
 - `docs/recommendation-research.md` is empty. Populate it with the spec's evidence taxonomy (platform docs / published research / design choices / measured results).
-- Add CI running pytest, `npm test`, `tsc`, `eslint`, `next build`, and Playwright. All of these now run locally from documented commands.
+- Python 3.15 support: upgrade the `anthropic` / `langchain-anthropic` / `jiter` pins (newer jiter drops 3.10, so the supported range shifts).
+- After the first green CI run on `main`, require the three CI jobs in branch protection (a repository setting; owner action).
 - `anyio`'s pytest plugin emits a `PytestRemovedIn10Warning` under pytest 9 (third-party; harmless until pytest 10).

@@ -24,8 +24,9 @@ const backendPython = process.env.BACKEND_PYTHON ?? "venv/bin/python";
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false, // one shared backend; tests are fast anyway
-  retries: process.env.CI ? 1 : 0,
-  reporter: [["list"]],
+  forbidOnly: !!process.env.CI, // a committed test.only would silently skip the rest
+  retries: process.env.CI ? 1 : 0, // a retried pass is still reported as "flaky"
+  reporter: process.env.CI ? [["list"], ["github"]] : [["list"]],
   use: {
     baseURL: "http://localhost:3000",
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,

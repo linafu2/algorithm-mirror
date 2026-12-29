@@ -2,7 +2,7 @@
 
 This document describes the architecture **as it exists today**, the known problems with it, and the direction it is moving toward under [`PROJECT_SPEC.md`](PROJECT_SPEC.md). Update it whenever an architectural decision changes.
 
-_State described: branch `feature/m1.3-feed-audit-correctness` (Milestones M1.1–M1.3). The original audit findings for `main` @ `a1219ac` are kept in §3, each marked as resolved or open._
+_State described: branch `feature/m1.4-ci` (Milestones M1.1–M1.4). The original audit findings for `main` @ `a1219ac` are kept in §3, each marked as resolved or open._
 
 ---
 
@@ -71,7 +71,7 @@ All three interaction endpoints share `validate_interactions`. A request gets HT
 
 ---
 
-## 2. Key design decisions (M1.1–M1.3)
+## 2. Key design decisions (M1.1–M1.4)
 
 ### 2.1 One scoring path; explanations are computed in the same pass as the decision
 
@@ -178,6 +178,17 @@ Instead, `narrowing_assessment` compares the user's exposure with **2,000 random
 - Claude receives exactly the metrics the client receives (a test asserts equality), plus the last 10 interactions. The prompt tells it that the narrowing level and any withheld values are final, to keep exposure and likes distinct, not to compute numbers, and that this is a simulation that knows nothing about the user's real interests or any real platform. `FeedAudit` no longer has a `narrowing_level` field, so Claude cannot return one.
 
 
+### 2.16 Continuous integration (M1.4)
+
+`.github/workflows/ci.yml` runs the same commands the README documents, so a check that passes locally means the same thing in CI.
+
+- **Three jobs.** `backend` (pytest, Python 3.10 and 3.14) and `frontend` (`typecheck`, `lint`, `test`, `build` on Node 24) run in parallel. `e2e` waits for both (`needs`): it's the slowest and most expensive job (browser install, production build, two servers), and when a unit check fails, an E2E failure would only repeat the same signal.
+- **Python matrix.** No version was pinned. The matrix tests the two ends of the range the pinned dependencies support with prebuilt wheels: 3.10 (the development version) and 3.14. The newest stable, 3.15, is excluded on evidence: `jiter==0.16.0` (pulled in by the `anthropic` pin) publishes wheels only up to CPython 3.14, so pip would have to compile it from Rust source. Newer jiter releases add 3.15 but drop 3.10, so moving to 3.15 is a dependency-upgrade decision, not a CI setting. E2E runs on 3.14 only, because the runtime path doesn't change between versions.
+- **Least privilege.** `permissions: contents: read`, `persist-credentials: false`, and no secrets. Pull requests from forks get no secrets anyway, so a suite that needed an API key would fail there. D18 and the blank key in `playwright.config.ts` make that unnecessary.
+- **Reproducibility.** `npm ci` installs exactly the lockfile. pip installs from pinned `requirements*.txt`. Caches are keyed on those files. Actions are GitHub's own and pinned to major versions (`@v7`). Pinning to commit SHAs would be stricter, but it needs an update bot to stay current; that is deferred.
+- **Signal quality.** `forbidOnly` fails the run if a `test.only` is committed. Playwright retries once in CI, but a test that passes only on retry is still reported as "flaky", not hidden. On failure the Playwright traces are uploaded (7-day retention), so a CI-only failure can be replayed locally.
+- **Cost control.** `concurrency` cancels a run when a newer push arrives on the same branch or PR. Every job has a timeout (10, 10, and 15 minutes).
+
 ---
 
 ## 3. Audit findings and status
@@ -253,3 +264,4 @@ frontend/
 | D16 | Spread = effective number of topics; concentration score dropped | ✅ M1.3 | Interpretable unit; concentration was 100 − diversity, not a second measurement (§2.12) |
 | D17 | Summary statistics withheld below 5 exposures / 3 likes; narrowing not measured above 75% of catalog | ✅ M1.3 | Small or exhausted samples produce numbers that look meaningful but aren't (§2.14) |
 | D18 | Tests clear `ANTHROPIC_API_KEY` by default | ✅ M1.3 | `llm.py` loads `backend/.env`; without this, a developer's key would make tests call and bill Claude |
+| D19 | GitHub Actions CI with three jobs: backend matrix, frontend checks, then E2E; read-only token, no secrets | ✅ M1.4 (first hosted run pending) | Every documented check runs on every PR; the hermetic tests mean CI needs no API key (§2.16) |
