@@ -62,11 +62,23 @@ type TraceCandidate = {
   contributions: TraceContribution[];
 };
 
+// Serve-time snapshot returned by /recommend alongside the post it explains.
 type RecommendationTrace = {
+  scoring_version: string;
+  interaction_count: number;
   profile: Record<string, number>;
   selected: TraceCandidate | null;
   candidates: TraceCandidate[];
+  reason: AlgorithmReason;
   impact: InteractionImpact | null;
+};
+
+type RecommendResponse = {
+  next_post: Post | null;
+  profile: Record<string, number>;
+  reason: AlgorithmReason;
+  trace: RecommendationTrace;
+  catalog_size: number;
 };
 
 type ProfileChange = {
@@ -98,6 +110,29 @@ type InteractionImpact = {
 };
 
 
+// Pure request: no state changes, so a failed call cannot leave the UI
+// half-updated.
+async function fetchRecommendation(
+  nextInteractions: Interaction[]
+): Promise<RecommendResponse> {
+  const res = await fetch(`${API}/recommend`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(
+      nextInteractions.map((i) => ({
+        post_id: i.post_id,
+        action: i.action,
+      }))
+    ),
+  });
+
+  if (!res.ok) {
+    throw new Error("Could not load the next recommendation.");
+  }
+
+  return res.json();
+}
+
 export default function Home() {
   const [currentPost, setCurrentPost] = useState<Post | null>(null);
   const [interactions, setInteractions] = useState<Interaction[]>([]);
@@ -109,21 +144,21 @@ export default function Home() {
   const [feedAudit, setFeedAudit] = useState<AuditResponse | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
-  const [recommendationTrace, setRecommendationTrace] =
-    useState<RecommendationTrace | null>(null);
-  const [traceLoading, setTraceLoading] = useState(false);
+  // Invariant: servedTrace is always the snapshot that explains currentPost.
+  // Both are set together from the same /recommend response.
+  const [servedTrace, setServedTrace] = useState<RecommendationTrace | null>(null);
+  const [traceVisible, setTraceVisible] = useState(false);
   const [traceError, setTraceError] = useState<string | null>(null);
+  const [catalogSize, setCatalogSize] = useState<number | null>(null);
   const [analysisTab, setAnalysisTab] = useState<"trace" | "audit">("trace");
 
   const actionButtonClass =
     "w-full px-4 py-3 rounded-xl bg-white text-black font-medium disabled:opacity-50";
 
-  const showAnalysisPanel =
-    recommendationTrace !== null || feedAudit !== null;
+  const showAnalysisPanel = traceVisible || feedAudit !== null;
 
   function getDeepDiveButtonClass(tab: "trace" | "audit") {
-    const hasData =
-      tab === "trace" ? recommendationTrace !== null : feedAudit !== null;
+    const hasData = tab === "trace" ? traceVisible : feedAudit !== null;
 
     if (analysisTab === tab && hasData) {
       return actionButtonClass;
@@ -136,52 +171,49 @@ export default function Home() {
     return actionButtonClass;
   }
 
-  function showTraceResults() {
-    if (!recommendationTrace) return;
-    setAnalysisTab("trace");
-    setTraceError(null);
-  }
-
   function showAuditResults() {
     if (!feedAudit) return;
     setAnalysisTab("audit");
     setAuditError(null);
   }
 
-  const loadRecommendation = useCallback(async (nextInteractions: Interaction[]) => {
-    const res = await fetch(`${API}/recommend`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
-        nextInteractions.map((i) => ({
-          post_id: i.post_id,
-          action: i.action,
-        }))
-      ),
-    });
-
-    if (!res.ok) {
-      throw new Error("Could not load the next recommendation.");
-    }
-
-    const data = await res.json();
+  // Apply one /recommend response atomically: the served post, the sidebar
+  // explanation, and the trace snapshot always come from the same response.
+  const applyRecommendation = useCallback((data: RecommendResponse) => {
     setCurrentPost(data.next_post);
     setProfile(data.profile);
     setAlgorithmReason(data.reason);
+    setServedTrace(data.trace);
+    setCatalogSize(data.catalog_size);
   }, []);
 
   useEffect(() => {
-    loadRecommendation([])
-      .catch(() => setError("Could not connect to the backend at localhost:8000."))
-      .finally(() => setLoadingFeed(false));
-  }, [loadRecommendation]);
+    let cancelled = false;
+
+    fetchRecommendation([])
+      .then((data) => {
+        if (!cancelled) applyRecommendation(data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError("Could not connect to the backend at localhost:8000.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFeed(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyRecommendation]);
 
   async function handleAction(action: string) {
     if (!currentPost || loadingAction) return;
 
     setLoadingAction(true);
     setError("");
-    setRecommendationTrace(null);
+    setTraceVisible(false);
     setFeedAudit(null);
     setTraceError(null);
     setAuditError(null);
@@ -195,12 +227,14 @@ export default function Home() {
       },
     ];
 
-    setInteractions(updatedInteractions);
-
     try {
-      await loadRecommendation(updatedInteractions);
+      const data = await fetchRecommendation(updatedInteractions);
+      // Commit the interaction only once the backend has accepted it, so a
+      // failed request can never record the same post twice on retry.
+      setInteractions(updatedInteractions);
+      applyRecommendation(data);
     } catch {
-      setError("Something went wrong updating your feed.");
+      setError("Something went wrong updating your feed. Your last action was not recorded, so please try again.");
     } finally {
       setLoadingAction(false);
     }
@@ -242,59 +276,29 @@ export default function Home() {
       setAnalysisTab("audit");
     } catch (error) {
       console.error(error);
-  
+
       setAuditError(
         "Something went wrong while auditing the feed."
       );
+      // Errors render only for the active tab; switch so this one is visible
+      // even when the trace panel was open.
+      setAnalysisTab("audit");
     } finally {
       setAuditLoading(false);
     }
   }
 
-  async function runRecommendationTrace() {
-    if (interactions.length === 0) {
-      setTraceError(
-        "Interact with at least one post first."
-      );
+  // No request needed: the trace snapshot arrived with the served post, so it
+  // explains exactly what is on screen (including the cold-start post).
+  function showRecommendationTrace() {
+    if (!servedTrace) {
+      setTraceError("No recommendation to explain yet.");
       return;
     }
 
-    if (recommendationTrace) {
-      showTraceResults();
-      return;
-    }
-
-    setTraceLoading(true);
     setTraceError(null);
-
-    try {
-      const response = await fetch(`${API}/trace`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ interactions }),
-      });
-
-      if (!response.ok) {
-        throw new Error(
-          `Trace failed: ${response.status}`
-        );
-      }
-
-      const data: RecommendationTrace =
-        await response.json();
-
-      setRecommendationTrace(data);
-      setAnalysisTab("trace");
-    } catch (error) {
-      console.error(error);
-
-      setTraceError(
-        "Something went wrong while tracing the recommendation."
-      );
-
-    } finally {
-      setTraceLoading(false);
-    }
+    setTraceVisible(true);
+    setAnalysisTab("trace");
   }
 
   return (
@@ -322,7 +326,7 @@ export default function Home() {
             <div className="border border-neutral-700 rounded-2xl p-8 min-h-[420px] flex flex-col justify-between">
               <div>
                 <div className="text-sm text-neutral-400 mb-3">
-                  Mock short-form post · {interactions.length + 1} of 16
+                  Mock short-form post · {interactions.length + 1} of {catalogSize ?? "?"}
                 </div>
                 <h2 className="text-4xl font-semibold mb-4">
                   {currentPost.title}
@@ -428,7 +432,8 @@ export default function Home() {
                   </p>
                   <p className="text-xs text-neutral-500">
                     Run a trace below for tag-level scoring, your last
-                    action&apos;s impact, and the full unseen queue.
+                    action&apos;s impact, and the full ranking at the moment
+                    this post was served.
                   </p>
                 </div>
               ) : (
@@ -445,13 +450,11 @@ export default function Home() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
             <button
-              onClick={runRecommendationTrace}
-              disabled={traceLoading}
+              onClick={showRecommendationTrace}
+              disabled={!servedTrace}
               className={getDeepDiveButtonClass("trace")}
             >
-              {traceLoading
-                ? "Tracing recommendation..."
-                : "Trace this recommendation"}
+              Trace this recommendation
             </button>
 
             <button
@@ -480,67 +483,94 @@ export default function Home() {
 
           {showAnalysisPanel && (
             <>
-            {analysisTab === "trace" && recommendationTrace?.selected && (
+            {analysisTab === "trace" && traceVisible && servedTrace && (
               <div className="space-y-6 mt-6">
                 <p className="text-sm text-neutral-400">
-                  Detailed scoring for{" "}
-                  <span className="text-neutral-200">
-                    {recommendationTrace.selected.title}
+                  {servedTrace.selected ? (
+                    <>
+                      Snapshot recorded when{" "}
+                      <span className="text-neutral-200">
+                        {servedTrace.selected.title}
+                      </span>{" "}
+                      was served, computed from your{" "}
+                      {servedTrace.interaction_count} previous interaction
+                      {servedTrace.interaction_count === 1 ? "" : "s"}.
+                    </>
+                  ) : (
+                    <>
+                      Feed complete: no post is being served, so there is no
+                      recommendation to break down. Below is how your final
+                      action changed your profile.
+                    </>
+                  )}{" "}
+                  <span className="text-neutral-600">
+                    Scoring: {servedTrace.scoring_version}
                   </span>
-                  , plus how your last action shifted the queue.
                 </p>
 
-                <div className="border border-neutral-800 rounded-2xl p-5">
-                  <p className="text-xs uppercase tracking-wider text-neutral-500">
-                    Current recommendation
-                  </p>
+                {servedTrace.selected && (
+                  <div className="border border-neutral-800 rounded-2xl p-5">
+                    <p className="text-xs uppercase tracking-wider text-neutral-500">
+                      Current recommendation
+                    </p>
 
-                  <h3 className="text-xl font-semibold mt-2">
-                    Score breakdown
-                  </h3>
+                    <h3 className="text-xl font-semibold mt-2">
+                      Score breakdown
+                    </h3>
 
-                  <p className="text-sm text-neutral-400 mt-1">
-                    Break down of tag contributions from your full profile. 
-                    What's behind the "Why this recommendation?" summary in the sidebar.
-                  </p>
+                    <p className="text-sm text-neutral-400 mt-1">
+                      How each tag of this post contributed, using your profile
+                      at the moment it was served. This is the detail behind the
+                      &ldquo;Why this recommendation?&rdquo; summary. The total is a
+                      heuristic affinity score, not a probability.
+                    </p>
 
-                  <div className="mt-6 space-y-3">
-                    {recommendationTrace.selected.contributions.map(
-                      (contribution) => (
-                        <div
-                          key={contribution.tag}
-                          className="flex items-center justify-between"
-                        >
-                          <span className="text-sm">{contribution.tag}</span>
-
-                          <span
-                            className={
-                              contribution.contribution > 0
-                                ? "text-green-400"
-                                : contribution.contribution < 0
-                                ? "text-red-400"
-                                : "text-neutral-500"
-                            }
-                          >
-                            {contribution.contribution > 0 ? "+" : ""}
-                            {contribution.contribution}
-                          </span>
-                        </div>
-                      )
+                    {servedTrace.interaction_count === 0 && (
+                      <p className="text-sm text-neutral-400 mt-3">
+                        Cold start: you have not interacted with anything yet, so
+                        every tag contributes 0 and every post ties. Ties are broken
+                        by post ID, which is why this post came first.
+                      </p>
                     )}
-                  </div>
 
-                  <div className="border-t border-neutral-800 mt-5 pt-4 flex justify-between">
-                    <span className="text-sm text-neutral-400">
-                      Total ranking score
-                    </span>
-                    <span className="font-semibold">
-                      {recommendationTrace.selected.score}
-                    </span>
-                  </div>
-                </div>
+                    <div className="mt-6 space-y-3">
+                      {servedTrace.selected.contributions.map(
+                        (contribution) => (
+                          <div
+                            key={contribution.tag}
+                            className="flex items-center justify-between"
+                          >
+                            <span className="text-sm">{contribution.tag}</span>
 
-                {recommendationTrace.impact && (
+                            <span
+                              className={
+                                contribution.contribution > 0
+                                  ? "text-green-400"
+                                  : contribution.contribution < 0
+                                  ? "text-red-400"
+                                  : "text-neutral-500"
+                              }
+                            >
+                              {contribution.contribution > 0 ? "+" : ""}
+                              {contribution.contribution}
+                            </span>
+                          </div>
+                        )
+                      )}
+                    </div>
+
+                    <div className="border-t border-neutral-800 mt-5 pt-4 flex justify-between">
+                      <span className="text-sm text-neutral-400">
+                        Total ranking score
+                      </span>
+                      <span className="font-semibold">
+                        {servedTrace.selected.score}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {servedTrace.impact && (
                   <div className="border border-neutral-800 rounded-2xl p-5">
                     <p className="text-xs uppercase tracking-wider text-neutral-500">
                       Last interaction only
@@ -563,14 +593,14 @@ export default function Home() {
 
                         <p className="mt-3 text-lg">
                           <span className="capitalize font-medium">
-                            {recommendationTrace.impact.interaction.action.replace(
+                            {servedTrace.impact.interaction.action.replace(
                               "_",
                               " "
                             )}
                           </span>
                           {" · "}
                           <span className="text-neutral-300">
-                            {recommendationTrace.impact.interaction.title}
+                            {servedTrace.impact.interaction.title}
                           </span>
                         </p>
                       </div>
@@ -585,7 +615,7 @@ export default function Home() {
                         </p>
 
                         <div className="mt-4 space-y-3">
-                          {recommendationTrace.impact.profile_changes.map(
+                          {servedTrace.impact.profile_changes.map(
                             (change) => (
                               <div
                                 key={change.tag}
@@ -628,7 +658,13 @@ export default function Home() {
                         </p>
 
                         <div className="mt-4 space-y-3">
-                          {recommendationTrace.impact.candidate_changes
+                          {servedTrace.impact.candidate_changes.length === 0 && (
+                            <p className="text-sm text-neutral-500">
+                              No unseen posts remain, so there is nothing left
+                              to re-rank.
+                            </p>
+                          )}
+                          {servedTrace.impact.candidate_changes
                             .slice(0, 5)
                             .map((candidate) => (
                               <div
@@ -668,27 +704,28 @@ export default function Home() {
                   </div>
                 )}
 
-                {recommendationTrace.candidates.length > 0 && (
+                {servedTrace.selected && servedTrace.candidates.length > 0 && (
                   <div className="border border-neutral-800 rounded-2xl p-5">
                     <p className="text-xs uppercase tracking-wider text-neutral-500">
-                      Full queue
+                      Serve-time snapshot
                     </p>
 
                     <h3 className="text-xl font-semibold mt-2">
-                      Future candidate ranking
+                      Ranking when this post was served
                     </h3>
 
                     <p className="text-sm text-neutral-400 mt-1">
-                      Every unseen post, ranked by your cumulative profile from
-                      all interactions. This is the complete picture, not just
-                      what moved from your last action.
+                      Every post you had not seen yet, ranked by your full
+                      profile at that moment. The top entry is the post on
+                      screen. This is a record of the decision, not a forecast:
+                      what comes next depends on your next action.
                     </p>
 
                     <div className="mt-4 space-y-2">
-                      {recommendationTrace.candidates.map(
+                      {servedTrace.candidates.map(
                         (candidate, index) => {
                           const highestScore =
-                            recommendationTrace.candidates[0]?.score || 1;
+                            servedTrace.candidates[0]?.score || 1;
 
                           const width =
                             highestScore > 0
@@ -698,29 +735,39 @@ export default function Home() {
                                 )
                               : 0;
 
+                          const isServed =
+                            candidate.post_id === servedTrace.selected?.post_id;
+
                           return (
                             <div
                               key={candidate.post_id}
                               className="py-3 border-b border-neutral-900 last:border-b-0"
                             >
-                              <div className="flex justify-between">
-                                <div className="flex gap-3">
+                              <div className="flex justify-between gap-3">
+                                <div className="flex gap-3 items-center min-w-0">
                                   <span className="text-neutral-600">
                                     {index + 1}
                                   </span>
                                   <span className="text-sm">
                                     {candidate.title}
                                   </span>
+                                  {isServed && (
+                                    <span className="shrink-0 text-xs px-2 py-0.5 rounded-full bg-white text-black">
+                                      served
+                                    </span>
+                                  )}
                                 </div>
 
-                                <span className="text-sm font-mono text-neutral-400">
+                                <span className="shrink-0 text-sm font-mono text-neutral-400">
                                   {candidate.score}
                                 </span>
                               </div>
 
                               <div className="h-1 bg-neutral-900 rounded mt-2">
                                 <div
-                                  className="h-1 bg-neutral-500 rounded"
+                                  className={`h-1 rounded ${
+                                    isServed ? "bg-white" : "bg-neutral-500"
+                                  }`}
                                   style={{ width: `${width}%` }}
                                 />
                               </div>

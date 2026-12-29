@@ -2,12 +2,7 @@ from collections import Counter
 from math import log
 from typing import Any, Dict, List
 
-
-ACTION_WEIGHTS = {
-    "like": 2.0,
-    "skip": -0.5,
-    "not_interested": -2.0,
-}
+from signals import ACTION_WEIGHTS
 
 
 def calculate_topic_distribution(

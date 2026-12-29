@@ -21,12 +21,16 @@ This is currently a **simplified simulation** for algorithmic literacy, not a re
 
 Two analysis modes below the feed:
 
-**Trace this recommendation** (`POST /trace`)
+**Trace this recommendation**
 
-Deterministic, fully explainable scoring — no LLM involved.
+Deterministic, fully explainable scoring — no LLM involved. The trace is a
+**serve-time snapshot**: `/recommend` computes it in the same pass that picks
+the post, and the UI shows that snapshot, so the explanation always describes
+the post actually on screen (including the very first, cold-start post).
 
-- Tag-level score breakdown for the current top pick
-- Full candidate ranking of every unseen post still in the queue
+- Tag-level score breakdown for the served post
+- Last interaction impact: profile change → score and rank changes for the remaining posts
+- The full ranking at the moment the post was served (the served post is #1)
 
 **Audit my algorithm** (`POST /audit`)
 
@@ -48,20 +52,23 @@ Each post has tags. Every action updates your visible profile:
 | Skip             | −0.5           |
 | Not interested   | −2             |
 
-The next post is the **unseen post with the highest total tag score** (ties broken by post ID).
+The next post is the **unseen post with the highest total tag score**; ties are broken by the lowest post ID, so the ranking never depends on catalog order. Scores are heuristic affinities, not probabilities. The weights are experimental design choices for this simulation, not any platform's real weights, and are defined once in `backend/signals.py`.
 
-Posts live in `backend/main.py` as the `POSTS` list. Edit titles, tags, tone, and intensity there to change the mock catalog.
+Posts live in `backend/catalog.py` as the `POSTS` list. Edit titles, tags, tone, and intensity there to change the mock catalog.
 
 ## Project structure
 
 ```
 algorithm-mirror/
 ├── backend/
-│   ├── main.py          # FastAPI app, POSTS catalog, /recommend /trace /audit
-│   ├── rec_trace.py     # Profile building, scoring, recommendation trace
+│   ├── main.py          # FastAPI routes, request validation
+│   ├── catalog.py       # POSTS content library (mock posts)
+│   ├── signals.py       # Action types + feedback weights (single source of truth)
+│   ├── recommender.py   # Profile building, scoring, ranking (the only scoring code)
+│   ├── rec_trace.py     # Trace snapshot, reason text, interaction impact
 │   ├── audit.py         # Diversity metrics (deterministic)
 │   ├── llm.py           # Claude structured output for feed audit
-│   └── tests/
+│   └── tests/           # Unit, API integration, golden regression fixtures
 ├── frontend/
 │   └── app/page.tsx     # Feed UI, sidebar, deep-dive panels
 └── README.md
@@ -107,8 +114,8 @@ Open [http://localhost:3000](http://localhost:3000). The frontend expects the AP
 | Method | Path         | Purpose                                      |
 |--------|--------------|----------------------------------------------|
 | GET    | `/posts`     | Return all mock posts                        |
-| POST   | `/recommend` | Next post, profile, and reason               |
-| POST   | `/trace`     | Full recommendation trace                    |
+| POST   | `/recommend` | Next post, profile, reason, and its trace snapshot |
+| POST   | `/trace`     | Recompute the trace for a history (same function as `/recommend`; not used by the UI) |
 | POST   | `/audit`     | Feed metrics + AI analysis                   |
 | POST   | `/explain`   | Standalone Claude explanation (not wired in UI)|
 
@@ -121,15 +128,24 @@ ANTHROPIC_API_KEY=your_key_here
 ```
 
 - **Feed, profile, trace** — work without a key
-- **Feed audit (AI section)** — requires a key and `langchain-anthropic` (install separately if audit fails)
+- **Feed audit (AI section)** — requires a key (`langchain-anthropic` is installed by `requirements.txt`)
+
+Interaction histories are validated: unknown actions, unknown post IDs, and
+duplicate posts are rejected with HTTP 422.
 
 ## Tests
 
 ```bash
 cd backend
 source venv/bin/activate
-PYTHONPATH=. pytest tests/ -v
+pip install -r requirements-dev.txt   # first time: adds pytest
+pytest -v
 ```
+
+`tests/fixtures/golden_sequences.json` records the posts served by the
+pre-refactor recommender for 63 sessions; `test_api.py` replays them to prove
+refactors do not change what users see. Regenerate it only for an intentional
+ranking change (and bump `SCORING_VERSION` in `recommender.py`).
 
 ## Stack
 

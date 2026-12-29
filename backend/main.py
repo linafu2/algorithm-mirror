@@ -1,6 +1,7 @@
 import os
+from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 
@@ -12,8 +13,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from audit import build_feed_metrics
+from catalog import POSTS
 from llm import generate_feed_audit
 from rec_trace import build_recommendation_trace
+from signals import ActionType
 
 app = FastAPI()
 
@@ -29,162 +32,16 @@ api_key = os.getenv("ANTHROPIC_API_KEY")
 client = anthropic.Anthropic(api_key=api_key) if api_key else None
 
 
-POSTS = [
-    {
-        "id": 1,
-        "title": "Why cities should build more trains",
-        "tags": ["urbanism", "transportation", "policy"],
-        "tone": "educational",
-        "intensity": 2,
-    },
-    {
-        "id": 2,
-        "title": "Outfit ideas for walking around Boston",
-        "tags": ["fashion", "lifestyle"],
-        "tone": "aesthetic",
-        "intensity": 1,
-    },
-    {
-        "id": 3,
-        "title": "A cat slowly knocking over a glass",
-        "tags": ["animals", "humor"],
-        "tone": "funny",
-        "intensity": 1,
-    },
-    {
-        "id": 4,
-        "title": "The psychology of doomscrolling",
-        "tags": ["psychology", "internet", "attention"],
-        "tone": "reflective",
-        "intensity": 3,
-    },
-    {
-        "id": 5,
-        "title": "How recommendation algorithms shape desire",
-        "tags": ["technology", "philosophy", "internet"],
-        "tone": "analytical",
-        "intensity": 3,
-    },
-    {
-        "id": 6,
-        "title": "Beginner pottery wheel mistakes",
-        "tags": ["art", "pottery", "education"],
-        "tone": "educational",
-        "intensity": 1,
-    },
-    {
-        "id": 7,
-        "title": "Gym motivation edit",
-        "tags": ["fitness", "lifestyle"],
-        "tone": "motivational",
-        "intensity": 2,
-    },
-    {
-        "id": 8,
-        "title": "Political outrage clip",
-        "tags": ["politics", "conflict", "news"],
-        "tone": "outrage",
-        "intensity": 5,
-    },
-    {
-        "id": 9,
-        "title": "Why Boston keeps redesigning its streets",
-        "tags": [
-            "urbanism",
-            "transportation",
-            "policy",
-        ],
-        "tone": "analytical",
-        "intensity": 2,
-    },
-    {
-        "id": 10,
-        "title": "The weird psychology of infinite scroll",
-        "tags": [
-            "psychology",
-            "internet",
-            "attention",
-        ],
-        "tone": "reflective",
-        "intensity": 3,
-    },
-    {
-        "id": 11,
-        "title": "A week of outfits I actually wore",
-        "tags": [
-            "fashion",
-            "lifestyle",
-        ],
-        "tone": "casual",
-        "intensity": 1,
-    },
-    {
-        "id": 12,
-        "title": "Making a tiny ceramic lamp from scratch",
-        "tags": [
-            "art",
-            "pottery",
-            "education",
-        ],
-        "tone": "creative",
-        "intensity": 2,
-    },
-    {
-        "id": 13,
-        "title": "Why your feed starts feeling like you",
-        "tags": [
-            "technology",
-            "internet",
-            "psychology",
-        ],
-        "tone": "reflective",
-        "intensity": 3,
-    },
-    {
-        "id": 14,
-        "title": "The case against car-dependent cities",
-        "tags": [
-            "urbanism",
-            "transportation",
-            "politics",
-        ],
-        "tone": "argumentative",
-        "intensity": 4,
-    },
-    {
-        "id": 15,
-        "title": "Slow morning routine before class",
-        "tags": [
-            "lifestyle",
-            "attention",
-        ],
-        "tone": "calm",
-        "intensity": 1,
-    },
-    {
-        "id": 16,
-        "title": "Why outrage performs so well online",
-        "tags": [
-            "politics",
-            "conflict",
-            "internet",
-            "attention",
-        ],
-        "tone": "analytical",
-        "intensity": 4,
-    },
-]
-
-ACTION_WEIGHTS = {
-    "like": 2,
-    "skip": -0.5,
-    "not_interested": -2,
-}
-
-
 class Interaction(BaseModel):
+    """One explicit feedback event. Unknown actions are rejected with 422."""
+
     post_id: int
-    action: str
+    action: ActionType
+    title: Optional[str] = None  # display-only; never used for scoring
+
+
+class InteractionRequest(BaseModel):
+    interactions: List[Interaction]
 
 
 class ExplainRequest(BaseModel):
@@ -192,57 +49,33 @@ class ExplainRequest(BaseModel):
     recent_interactions: List[Dict[str, Any]]
 
 
-class InteractionDetail(BaseModel):
-    post_id: int
-    action: str
-    title: str
+def validate_interactions(interactions: List[Interaction]) -> List[Dict[str, Any]]:
+    """
+    Reject histories the recommender cannot represent faithfully, and
+    convert them to plain dicts for the recommendation/analytics modules.
 
+    - every post_id must exist in the catalog;
+    - a post can be interacted with at most once (it is never served twice),
+      so a duplicate indicates a client bug that would double-count signals.
+    """
 
-class InteractionRequest(BaseModel):
-    interactions: List[InteractionDetail]
+    known_ids = {post["id"] for post in POSTS}
+    unknown = sorted({i.post_id for i in interactions} - known_ids)
+    duplicates = sorted(
+        post_id
+        for post_id, count in Counter(i.post_id for i in interactions).items()
+        if count > 1
+    )
 
+    errors = []
+    if unknown:
+        errors.append(f"Unknown post_id(s): {unknown}")
+    if duplicates:
+        errors.append(f"Duplicate interactions for post_id(s): {duplicates}")
+    if errors:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
 
-def build_profile(interactions: List[Interaction]) -> Dict[str, float]:
-    profile: Dict[str, float] = {}
-
-    for interaction in interactions:
-        post = next((p for p in POSTS if p["id"] == interaction.post_id), None)
-        if not post:
-            continue
-
-        weight = ACTION_WEIGHTS.get(interaction.action, 0)
-        for tag in post["tags"]:
-            profile[tag] = profile.get(tag, 0) + weight
-
-    return profile
-
-
-def build_reason(post: Dict[str, Any], profile: Dict[str, float], score: float) -> Dict[str, Any]:
-    tag_scores = {tag: profile.get(tag, 0) for tag in post["tags"]}
-    positive_tags = [tag for tag, value in tag_scores.items() if value > 0]
-    negative_tags = [tag for tag, value in tag_scores.items() if value < 0]
-
-    if not profile:
-        summary = "Cold start: no preferences yet, so this is the default first post."
-    elif score > 0:
-        summary = (
-            f"Recommended because you seem interested in {', '.join(positive_tags)} "
-            f"(combined score: {score})."
-        )
-    elif score < 0:
-        summary = (
-            f"Shown despite negative signals for {', '.join(negative_tags)} "
-            f"because it was the best remaining option (score: {score})."
-        )
-    else:
-        summary = "No strong tag match yet; this post was chosen from the remaining pool."
-
-    return {
-        "summary": summary,
-        "score": score,
-        "matched_tags": post["tags"],
-        "tag_scores": tag_scores,
-    }
+    return [interaction.model_dump() for interaction in interactions]
 
 
 def fallback_explanation(req: ExplainRequest) -> str:
@@ -283,42 +116,31 @@ def get_posts():
 
 @app.post("/recommend")
 def recommend(interactions: List[Interaction]):
-    profile = build_profile(interactions)
-    scored_posts = []
-    seen_ids = {i.post_id for i in interactions}
+    """
+    Serve the next post AND the trace that explains it, computed in one pass.
 
-    for post in POSTS:
-        if post["id"] in seen_ids:
-            continue
+    The frontend displays this snapshot when the user asks "why?", so the
+    explanation always describes the post that was actually served.
+    """
 
-        score = sum(profile.get(tag, 0) for tag in post["tags"])
-        scored_posts.append(
-            {
-                "post": post,
-                "score": score,
-                "reason": build_reason(post, profile, score),
-            }
-        )
+    trace = build_recommendation_trace(
+        validate_interactions(interactions),
+        POSTS,
+    )
 
-    scored_posts.sort(key=lambda item: item["score"], reverse=True)
+    selected = trace["selected"]
+    next_post = (
+        next(post for post in POSTS if post["id"] == selected["post_id"])
+        if selected
+        else None
+    )
 
-    if not scored_posts:
-        return {
-            "next_post": None,
-            "profile": profile,
-            "reason": {
-                "summary": "No more posts available.",
-                "score": 0,
-                "matched_tags": [],
-                "tag_scores": {},
-            },
-        }
-
-    best = scored_posts[0]
     return {
-        "next_post": best["post"],
-        "profile": profile,
-        "reason": best["reason"],
+        "next_post": next_post,
+        "profile": trace["profile"],
+        "reason": trace["reason"],
+        "trace": trace,
+        "catalog_size": len(POSTS),
     }
 
 
@@ -362,11 +184,7 @@ Be honest that this is a simplified simulation, not TikTok's actual algorithm.
 
 @app.post("/audit")
 def audit_feed(req: InteractionRequest):
-
-    interactions = [
-        interaction.model_dump()
-        for interaction in req.interactions
-    ]
+    interactions = validate_interactions(req.interactions)
 
     metrics = build_feed_metrics(
         interactions,
@@ -391,16 +209,17 @@ def audit_feed(req: InteractionRequest):
         "ai_analysis": ai_audit.model_dump(),
     }
 
+
 @app.post("/trace")
-def trace_recommendation(
-    req: InteractionRequest,
-):
-    interactions = [
-        interaction.model_dump()
-        for interaction in req.interactions
-    ]
+def trace_recommendation(req: InteractionRequest):
+    """
+    Recompute the trace for a given history. Kept for API compatibility and
+    debugging; uses exactly the same function as /recommend, so for the same
+    history it returns an identical payload. The UI uses the snapshot that
+    /recommend returned instead of calling this.
+    """
 
     return build_recommendation_trace(
-        interactions=interactions,
-        posts=POSTS,
+        validate_interactions(req.interactions),
+        POSTS,
     )
