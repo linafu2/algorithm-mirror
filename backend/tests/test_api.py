@@ -12,8 +12,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import llm
 import main
+from audit import build_feed_metrics
 from catalog import POSTS
+from config import DEFAULT_CLAUDE_MODEL
 from llm import FeedAudit
 
 client = TestClient(main.app)
@@ -166,18 +169,27 @@ def test_duplicate_post_is_rejected():
     assert "Duplicate" in response.json()["detail"]
 
 
-def test_title_is_optional_everywhere(monkeypatch):
-    monkeypatch.setattr(
-        main,
-        "generate_feed_audit",
-        lambda **_: FeedAudit(
-            summary="s",
-            dominant_patterns=["p"],
-            narrowing_level="low",
-            user_reflection="r",
-            suggested_action="a",
-        ),
-    )
+def fake_audit(**overrides):
+    fields = dict(summary="s", dominant_patterns=["p"], user_reflection="r", suggested_action="a")
+    return FeedAudit(**{**fields, **overrides})
+
+
+@pytest.fixture
+def claude_ok(monkeypatch):
+    """Pretend Claude is configured and returns a fixed interpretation."""
+
+    calls = []
+
+    def generate(metrics, recent_interactions):
+        calls.append({"metrics": metrics, "recent": recent_interactions})
+        return fake_audit()
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(llm, "generate_feed_audit", generate)
+    return calls
+
+
+def test_title_is_optional_everywhere(claude_ok):
     bare = [{"post_id": 1, "action": "like"}]
 
     assert client.post("/recommend", json=bare).status_code == 200
@@ -185,3 +197,107 @@ def test_title_is_optional_everywhere(monkeypatch):
     audit = client.post("/audit", json={"interactions": bare})
     assert audit.status_code == 200
     assert audit.json()["metrics"]["interaction_count"] == 1
+
+
+# --- /audit: metrics never depend on Claude ---------------------------------
+
+HISTORY = [
+    {"post_id": 1, "action": "like", "title": "t1"},
+    {"post_id": 2, "action": "skip"},
+    {"post_id": 3, "action": "like"},
+    {"post_id": 5, "action": "not_interested"},
+    {"post_id": 8, "action": "like"},
+]
+
+
+def test_audit_with_claude(claude_ok):
+    response = client.post("/audit", json={"interactions": HISTORY})
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["ai_status"] == "ok"
+    assert body["ai_message"] is None
+    assert body["ai_analysis"] == fake_audit().model_dump()
+    assert "narrowing_level" not in body["ai_analysis"]
+
+    # Claude receives exactly the metrics the client receives.
+    assert claude_ok[0]["metrics"] == body["metrics"]
+    assert [i["post_id"] for i in claude_ok[0]["recent"]] == [1, 2, 3, 5, 8]
+
+
+def test_audit_sends_only_the_ten_most_recent_interactions(claude_ok):
+    history = [{"post_id": p["id"], "action": "skip"} for p in POSTS[:12]]
+    client.post("/audit", json={"interactions": history})
+
+    assert [i["post_id"] for i in claude_ok[0]["recent"]] == [p["id"] for p in POSTS[2:12]]
+
+
+def test_audit_without_api_key_returns_metrics(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    def must_not_be_called(*_, **__):
+        raise AssertionError("Claude must not be called without an API key")
+
+    monkeypatch.setattr(llm, "generate_feed_audit", must_not_be_called)
+
+    response = client.post("/audit", json={"interactions": HISTORY})
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["ai_status"] == "not_configured"
+    assert body["ai_analysis"] is None
+    assert "ANTHROPIC_API_KEY" in body["ai_message"]
+    assert body["metrics"]["exposure"]["post_count"] == 5
+
+
+def test_blank_api_key_counts_as_not_configured(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "   ")
+    assert client.post("/audit", json={"interactions": HISTORY}).json()["ai_status"] == "not_configured"
+
+
+def test_audit_when_claude_fails_returns_metrics_without_leaking_details(monkeypatch, caplog):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def boom(*_, **__):
+        raise RuntimeError("secret-internal-detail")
+
+    monkeypatch.setattr(llm, "generate_feed_audit", boom)
+
+    response = client.post("/audit", json={"interactions": HISTORY})
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["ai_status"] == "failed"
+    assert body["ai_analysis"] is None
+    assert body["metrics"] == client_metrics(HISTORY)
+    assert "secret-internal-detail" not in response.text
+    # ...but the cause is logged for the operator.
+    assert "secret-internal-detail" in caplog.text
+
+
+def client_metrics(history):
+    return build_feed_metrics(
+        [{"post_id": i["post_id"], "action": i["action"], "title": i.get("title")} for i in history],
+        POSTS,
+    )
+
+
+def test_model_is_configurable(monkeypatch):
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-test-model")
+    assert llm.configured_model() == "claude-test-model"
+
+    monkeypatch.delenv("CLAUDE_MODEL")
+    assert llm.configured_model() == DEFAULT_CLAUDE_MODEL
+
+
+def test_prompt_contains_metrics_and_simulation_framing():
+    metrics = build_feed_metrics([{"post_id": 1, "action": "like"}], POSTS)
+    prompt = llm.build_prompt(metrics, [{"post_id": 1, "action": "like", "title": None}])
+
+    assert '"narrowing"' in prompt
+    assert "SIMULATION" in prompt
+    assert "post 1" in prompt  # untitled interactions are still identifiable
+
+
+def test_explain_endpoint_was_removed():
+    assert client.post("/explain", json={"profile": {}, "recent_interactions": []}).status_code == 404

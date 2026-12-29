@@ -34,13 +34,19 @@ the post actually on screen (including the very first, cold-start post).
 
 **Audit my algorithm** (`POST /audit`)
 
-Session-level reflection combining deterministic metrics with Claude interpretation.
+Session-level reflection: deterministic metrics, optionally interpreted by Claude.
 
-- Diversity and concentration scores (Shannon entropy over topics you liked)
-- Dominant topic and top topic shares
-- AI summary of patterns, narrowing level, a reflection question, and a suggested next action
+- **What the algorithm showed you** vs **what you liked**: two separate topic
+  distributions (each post counts once, split across its tags)
+- Variety as *effective number of topics* (exp of Shannon entropy), withheld
+  below 5 shown / 3 liked posts
+- **Feed narrowing** (low / moderate / high), decided by comparing your feed with
+  2,000 seeded random feeds of the same length; not measured below 5 posts or
+  once more than 75% of the catalog has been seen
+- Claude's summary, patterns, a reflection question, and a suggested action
 
-Requires an Anthropic API key. Metrics are always computed locally; the LLM only interprets them.
+Metrics never depend on Claude. Without an API key, or if Claude fails, `/audit`
+still returns 200 with the metrics and `ai_status` `"not_configured"` / `"failed"`.
 
 ## How the algorithm works
 
@@ -67,8 +73,8 @@ algorithm-mirror/
 │   ├── signals.py       # Action types + feedback weights (single source of truth)
 │   ├── recommender.py   # Profile building, scoring, ranking (the only scoring code)
 │   ├── rec_trace.py     # Trace snapshot, reason text, interaction impact
-│   ├── audit.py         # Diversity metrics (deterministic)
-│   ├── llm.py           # Claude structured output for feed audit
+│   ├── audit.py         # Feed-audit metrics + narrowing null model (deterministic)
+│   ├── llm.py           # Claude interpretation of the metrics (optional)
 │   └── tests/           # Unit, API integration, golden regression fixtures
 ├── frontend/
 │   ├── app/page.tsx     # Page layout: wires hooks to components
@@ -123,8 +129,7 @@ Open [http://localhost:3000](http://localhost:3000). The frontend calls the API 
 | GET    | `/posts`     | Return all mock posts                        |
 | POST   | `/recommend` | Next post, profile, reason, and its trace snapshot |
 | POST   | `/trace`     | Recompute the trace for a history (same function as `/recommend`; not used by the UI) |
-| POST   | `/audit`     | Feed metrics + AI analysis                   |
-| POST   | `/explain`   | Standalone Claude explanation (not wired in UI)|
+| POST   | `/audit`     | Feed metrics + optional Claude interpretation (`ai_status`: `ok` / `not_configured` / `failed`) |
 
 ## Environment
 
@@ -135,13 +140,15 @@ ANTHROPIC_API_KEY=your_key_here
 ```
 
 - **Feed, profile, trace** — work without a key
-- **Feed audit (AI section)** — requires a key (`langchain-anthropic` is installed by `requirements.txt`)
+- **Feed audit metrics** — work without a key
+- **Feed audit interpretation** — requires a key (`langchain-anthropic` is installed by `requirements.txt`)
 
 Optional settings (see `backend/.env.example` and `frontend/.env.example`):
 
 | Variable | Where | Default | Purpose |
 |----------|-------|---------|---------|
 | `ALLOWED_ORIGINS` | `backend/.env` | `http://localhost:3000` | Comma-separated browser origins allowed by CORS. `*` is rejected. |
+| `CLAUDE_MODEL` | `backend/.env` | `claude-sonnet-5` | Model for the audit interpretation. |
 | `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | `http://localhost:8000` | Backend URL. Inlined at build time: rebuild or restart `npm run dev` after changing it. |
 
 Interaction histories are validated: unknown actions, unknown post IDs, and
@@ -165,8 +172,10 @@ cd frontend
 npm test
 ```
 
-End-to-end smoke test (real backend + production frontend build; `/audit` is
-mocked in the browser, so no API key is used). Playwright starts both servers:
+End-to-end smoke test (real backend + production frontend build). The backend
+is started with `ANTHROPIC_API_KEY` blanked, so Claude is never called; Claude's
+responses are mocked in the browser where a test needs them. Playwright starts
+both servers (an already-running local backend is reused as is):
 
 ```bash
 cd frontend
@@ -183,5 +192,5 @@ ranking change (and bump `SCORING_VERSION` in `recommender.py`).
 
 ## Stack
 
-- **Backend:** Python, FastAPI, Anthropic SDK, LangChain (audit)
+- **Backend:** Python, FastAPI, LangChain + `langchain-anthropic` (audit interpretation)
 - **Frontend:** Next.js, React, Tailwind CSS, Vitest + Testing Library, Playwright

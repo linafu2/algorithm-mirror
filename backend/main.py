@@ -7,7 +7,6 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-import anthropic
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -15,7 +14,7 @@ from pydantic import BaseModel
 from audit import build_feed_metrics
 from catalog import POSTS
 from config import parse_allowed_origins
-from llm import generate_feed_audit
+from llm import interpret_feed
 from rec_trace import build_recommendation_trace
 from signals import ActionType
 
@@ -30,10 +29,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-api_key = os.getenv("ANTHROPIC_API_KEY")
-client = anthropic.Anthropic(api_key=api_key) if api_key else None
-
-
 class Interaction(BaseModel):
     """One explicit feedback event. Unknown actions are rejected with 422."""
 
@@ -44,11 +39,6 @@ class Interaction(BaseModel):
 
 class InteractionRequest(BaseModel):
     interactions: List[Interaction]
-
-
-class ExplainRequest(BaseModel):
-    profile: Dict[str, float]
-    recent_interactions: List[Dict[str, Any]]
 
 
 def validate_interactions(interactions: List[Interaction]) -> List[Dict[str, Any]]:
@@ -78,37 +68,6 @@ def validate_interactions(interactions: List[Interaction]) -> List[Dict[str, Any
         raise HTTPException(status_code=422, detail="; ".join(errors))
 
     return [interaction.model_dump() for interaction in interactions]
-
-
-def fallback_explanation(req: ExplainRequest) -> str:
-    if not req.profile:
-        return (
-            "You have not interacted with any posts yet, so the feed is still in cold-start mode. "
-            "The algorithm has not formed a profile. Like a few posts you enjoy, skip ones you do not, "
-            "and use Not interested for topics you want to avoid. "
-            "This is a simplified simulation, not TikTok's actual algorithm."
-        )
-
-    top_tags = sorted(req.profile.items(), key=lambda item: item[1], reverse=True)[:3]
-    top_summary = ", ".join(f"{tag} ({score:+.1f})" for tag, score in top_tags)
-
-    recent = req.recent_interactions[-3:]
-    if recent:
-        behavior = "; ".join(
-            f'{"liked" if i.get("action") == "like" else i.get("action", "interacted with").replace("_", " ")} '
-            f'"{i.get("title", "a post")}"'
-            for i in recent
-        )
-    else:
-        behavior = "your recent clicks"
-
-    return (
-        f"The algorithm currently weights {top_summary} highest in your visible profile. "
-        f"That profile was shaped by {behavior}. "
-        "If you keep reinforcing the same tags, the feed will narrow toward similar content. "
-        "Try liking posts from different tags to rebalance what you see. "
-        "This is a simplified simulation, not TikTok's actual algorithm."
-    )
 
 
 @app.get("/posts")
@@ -146,69 +105,26 @@ def recommend(interactions: List[Interaction]):
     }
 
 
-@app.post("/explain")
-def explain(req: ExplainRequest):
-    if not client:
-        return {"explanation": fallback_explanation(req)}
-
-    prompt = f"""
-You are explaining a transparent recommendation algorithm to a user.
-
-The app is called Algorithm Mirror. It shows users how their likes, skips, and not-interested clicks change their recommendation profile.
-
-Current inferred user profile:
-{req.profile}
-
-Recent interactions:
-{req.recent_interactions}
-
-Write a concise explanation in 4-6 sentences:
-1. What the algorithm currently thinks the user is interested in.
-2. Which behaviors shaped that conclusion.
-3. Whether the feed may be narrowing.
-4. One suggestion for how the user could rebalance the feed.
-Be honest that this is a simplified simulation, not TikTok's actual algorithm.
-"""
-
-    try:
-        message = client.messages.create(
-            model="claude-sonnet-4-5",
-            max_tokens=300,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return {"explanation": message.content[0].text}
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Claude request failed: {exc}",
-        ) from exc
-
-
 @app.post("/audit")
 def audit_feed(req: InteractionRequest):
+    """
+    Deterministic feed metrics plus an optional Claude interpretation.
+
+    The metrics never depend on Claude: if the interpretation is not
+    configured or fails, the response is still 200 with the metrics and an
+    ai_status explaining why ai_analysis is null. Exception details are
+    logged server-side, never returned to the client.
+    """
+
     interactions = validate_interactions(req.interactions)
-
-    metrics = build_feed_metrics(
-        interactions,
-        POSTS,
-    )
-
-    recent_interactions = interactions[-10:]
-
-    try:
-        ai_audit = generate_feed_audit(
-            metrics=metrics,
-            recent_interactions=recent_interactions,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Feed audit failed: {exc}",
-        ) from exc
+    metrics = build_feed_metrics(interactions, POSTS)
+    interpretation = interpret_feed(metrics, interactions[-10:])
 
     return {
         "metrics": metrics,
-        "ai_analysis": ai_audit.model_dump(),
+        "ai_analysis": interpretation["analysis"],
+        "ai_status": interpretation["status"],
+        "ai_message": interpretation["message"],
     }
 
 

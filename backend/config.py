@@ -43,3 +43,15 @@ def parse_allowed_origins(raw: Optional[str]) -> List[str]:
         raise ValueError("ALLOWED_ORIGINS is set but contains no origins")
 
     return origins
+
+
+# Model used for the feed-audit interpretation. Kept at the model this project
+# already used; set CLAUDE_MODEL to change it without a code change.
+DEFAULT_CLAUDE_MODEL = "claude-sonnet-5"
+
+
+def parse_claude_model(raw: Optional[str]) -> str:
+    """CLAUDE_MODEL, or the default when unset/blank."""
+
+    model = (raw or "").strip()
+    return model or DEFAULT_CLAUDE_MODEL

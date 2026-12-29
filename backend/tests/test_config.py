@@ -4,7 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-from config import DEFAULT_ALLOWED_ORIGINS, parse_allowed_origins
+from config import (
+    DEFAULT_ALLOWED_ORIGINS,
+    DEFAULT_CLAUDE_MODEL,
+    parse_allowed_origins,
+    parse_claude_model,
+)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   "])
@@ -53,3 +58,12 @@ def test_app_allows_default_frontend_origin():
 def test_app_rejects_other_origins():
     response = _preflight("https://evil.example")
     assert "access-control-allow-origin" not in response.headers
+
+
+@pytest.mark.parametrize("raw", [None, "", "   "])
+def test_claude_model_defaults_when_unset(raw):
+    assert parse_claude_model(raw) == DEFAULT_CLAUDE_MODEL
+
+
+def test_claude_model_is_trimmed():
+    assert parse_claude_model("  claude-sonnet-5-6 ") == "claude-sonnet-5-6"

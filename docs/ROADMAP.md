@@ -4,7 +4,7 @@ Progress against [`PROJECT_SPEC.md`](PROJECT_SPEC.md). Status reflects **verifie
 
 Legend: ✅ done · 🟡 partial · ❌ not started · 🐞 implemented but buggy
 
-_Last updated: 2026-12-28, after M1.2 on `feature/m1.2-frontend-structure` (stacked on M1.1). Backend: 131/131 pytest. Frontend: 40/40 Vitest, 6/6 Playwright end-to-end, `tsc` clean, `eslint` 0 errors, production build OK with no warnings._
+_Last updated: 2026-12-28, after M1.3 on `feature/m1.3-feed-audit-correctness` (stacked on M1.2 → M1.1). Backend: 165/165 pytest. Frontend: 47/47 Vitest, 7/7 Playwright end-to-end, `tsc` clean, `eslint` 0 errors, production build OK with no warnings._
 
 ---
 
@@ -16,7 +16,7 @@ _Last updated: 2026-12-28, after M1.2 on `feature/m1.2-frontend-structure` (stac
 | 2 — Real video content | ❌ | 16 mock text posts in `catalog.py` |
 | 3 — Behavioral signals | ❌ | Explicit actions only; `signals.py` is the extension point |
 | 4 — Ranking pipeline & controls | ❌ | Single heuristic; stage functions exist but aren't configurable |
-| 5 — Diversity, exploration, counterfactuals | 🟡/🐞 | Entropy audit measures liked tags only and misbehaves at small sample sizes (M1.3) |
+| 5 — Diversity, exploration, counterfactuals | 🟡 | Audit groundwork done (M1.3): exposure vs liked distributions, effective topics, null-model narrowing with sample-size guards. Not started: repetition, coverage, trends over time, exploration, counterfactuals |
 | 6 — ML dataset & evaluation | ❌ | – |
 | 7 — Learned neural recommender | ❌ | – |
 | 8 — Neural explainability | ❌ | Exact tag contributions exist for the heuristic only |
@@ -34,7 +34,7 @@ _Last updated: 2026-12-28, after M1.2 on `feature/m1.2-frontend-structure` (stac
 | Compare future candidate scores and ranks before and after | ✅ | `candidate_changes`; `test_impact_reports_rank_movement` |
 | Identical candidate pool for the comparison | ✅ | `test_impact_uses_identical_pool_before_and_after` |
 | Handle ties, negative scores, empty histories, exhausted feeds | ✅ | Unit and API tests for each; browser checks for cold-start and exhausted UI states |
-| Deterministic tests | ✅ | Backend: 131, including a 63-session golden regression. Frontend: 40 Vitest tests and a 6-test Playwright suite, with key guards mutation-checked. |
+| Deterministic tests | ✅ | Backend: 165, including a 63-session golden regression. Frontend: 47 Vitest tests and a 7-test Playwright suite, with key guards mutation-checked. |
 
 **Acceptance criterion** ("users can observe the complete causal chain from an interaction to a profile update to a changed recommendation ranking"): **met** for the deterministic recommender. Verified in the browser: Like "Why cities should build more trains" → urbanism/transportation/policy 0→2 → "Why Boston keeps redesigning its streets" moves ↑7 and is served, with the snapshot naming it.
 
@@ -61,13 +61,15 @@ _Last updated: 2026-12-28, after M1.2 on `feature/m1.2-frontend-structure` (stac
 - Tooling: Vitest + Testing Library (40 tests), Playwright (6 tests; starts both servers; `/audit` mocked), `@types/node` aligned to Node 24, `turbopack.root` pinned.
 - Labelled regions (`aria-label`), `role="alert"` for errors, `aria-pressed` on view toggles, `aria-current` on the served row.
 
-### M1.3 — Feed Audit correctness and Claude consolidation *(planned; Phase 5 groundwork)*
+### M1.3 — Feed Audit correctness and Claude consolidation ✅ *complete (pending review; Phase 5 groundwork)*
 
-- Rename the current metric honestly ("liked-topic diversity") and add an exposure distribution (what was served).
-- Return "insufficient data" below a minimum sample size; stop presenting concentration as independent of diversity.
-- Make `narrowing_level` a deterministic threshold that Claude explains.
-- Return metrics even when the LLM fails.
-- Remove the dead `/explain` endpoint and its retired model; make the model ID configurable.
+- `audit.py`: separate **exposure** (shown) and **liked** (positive weight in `signals.py`) distributions, each post counted once; spread as **effective number of topics**; concentration score dropped (it was 100 − diversity).
+- Summary statistics withheld below 5 exposures / 3 likes, with reasons. Limitations returned by the API and shown in the UI.
+- **Narrowing** decided deterministically: percentile against 2,000 seeded random feeds of the same length (high ≥ 90, moderate ≥ 70; about 10% / 30% false-positive rate, tested). Not measured above 75% of the catalog. Claude explains the level and can no longer set it.
+- `/audit` always returns metrics (HTTP 200) with `ai_status` `ok` / `not_configured` / `failed`; errors logged server-side, never leaked.
+- `/explain` and its retired model removed; one Claude client; `CLAUDE_MODEL` (default `claude-sonnet-5`), 30 s timeout, 2 retries.
+- Frontend: redesigned `FeedAudit` (narrowing headline with plain-language comparison; showed vs liked side by side; Claude section or status notice; method and limitations behind a disclosure). Verified at 1280px and 320px.
+- Tests: backend 131 → 165 (calibration, guards, degradation paths, hermetic key handling); Vitest 40 → 47; Playwright 6 → 7, and the real `/audit` metrics are now exercised end to end.
 
 ### Later milestones (from spec phases)
 

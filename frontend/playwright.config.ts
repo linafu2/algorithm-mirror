@@ -2,8 +2,13 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * End-to-end smoke test of the full stack (real FastAPI backend + production
- * Next.js build). /audit is mocked in the browser so the suite never calls
- * Claude, needs no API key, and is deterministic.
+ * Next.js build). The backend is started with ANTHROPIC_API_KEY blanked, so
+ * the suite never calls (or bills) Claude even if backend/.env has a key:
+ * /audit returns real metrics with ai_status "not_configured". Claude's
+ * successful and failing responses are mocked in the browser.
+ *
+ * With reuseExistingServer (local runs), an already-running backend is used
+ * as is; stop it first if it has a key configured.
  *
  * Setup once:  npx playwright install chromium
  * Run:         npm run test:e2e
@@ -44,6 +49,8 @@ export default defineConfig({
     {
       command: `${backendPython} -m uvicorn main:app --port 8000`,
       cwd: "../backend",
+      // python-dotenv does not override variables that are already set.
+      env: { ANTHROPIC_API_KEY: "" },
       url: "http://127.0.0.1:8000/posts",
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

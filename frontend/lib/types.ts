@@ -85,26 +85,56 @@ export type RecommendResponse = {
   catalog_size: number;
 };
 
-export type FeedMetrics = {
-  diversity_score: number;
-  concentration_score: number;
+export type TopicShare = {
+  topic: string;
+  share: number; // percent of posts, each post split evenly across its tags
+  post_count: number; // posts carrying this tag
+};
+
+export type PostSetSummary = {
+  post_count: number;
+  min_posts: number;
+  sufficient_data: boolean;
+  topics: TopicShare[];
   dominant_topic: string | null;
-  top_topics: {
-    topic: string;
-    share: number;
-  }[];
+  dominant_share: number | null;
+  effective_topics: number | null; // null when post_count < min_posts
+};
+
+export type NarrowingLevel = "low" | "moderate" | "high";
+
+export type Narrowing = {
+  level: NarrowingLevel | null; // null when it cannot be measured; see reason
+  more_varied_random_pct: number | null;
+  random_median_effective_topics: number | null;
+  baseline_samples: number;
+  baseline_seed: number;
+  thresholds: { high: number; moderate: number };
+  reason: string | null;
+};
+
+// Deterministic: computed by backend/audit.py, never by Claude.
+export type FeedMetrics = {
   interaction_count: number;
+  catalog_topic_count: number;
+  exposure: PostSetSummary; // everything the recommender showed
+  liked: PostSetSummary; // posts with a positive action
+  narrowing: Narrowing;
+  limitations: string[];
 };
 
 export type FeedAuditAnalysis = {
   summary: string;
   dominant_patterns: string[];
-  narrowing_level: "low" | "moderate" | "high";
   user_reflection: string;
   suggested_action: string;
 };
 
+export type AIStatus = "ok" | "not_configured" | "failed";
+
 export type AuditResponse = {
   metrics: FeedMetrics;
-  ai_analysis: FeedAuditAnalysis;
+  ai_analysis: FeedAuditAnalysis | null; // null unless ai_status is "ok"
+  ai_status: AIStatus;
+  ai_message: string | null;
 };

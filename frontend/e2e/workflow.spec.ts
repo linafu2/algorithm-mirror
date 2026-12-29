@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { auditResponse } from "../test/fixtures";
+
 /**
  * Full-stack smoke test of the core learning loop:
  * action → profile change → re-ranking → explanation of the served post.
@@ -112,28 +114,39 @@ test("an exhausted feed still explains the final action", async ({ page }) => {
   expect(new Set(last.map((i) => i.post_id)).size).toBe(CATALOG_SIZE);
 });
 
-test("the audit renders results and failures (Claude mocked)", async ({ page }) => {
+test("the audit computes real metrics without Claude", async ({ page }) => {
+  await open(page);
+  // Liking every served post: the backend's own tests show this is "high"
+  // narrowing at 5 posts (more_varied_random_pct 95.8).
+  for (let i = 0; i < 5; i++) {
+    await actAndWaitForNextPost(page, "Like");
+  }
+
+  await page.getByRole("button", { name: "Audit my algorithm" }).click();
+
+  const narrowing = page.getByRole("region", { name: "Feed narrowing" });
+  await expect(narrowing).toContainText("high");
+  await expect(narrowing).toContainText("95.8% of random feeds with the same 5 posts");
+  await expect(page.getByRole("region", { name: "What you liked" })).toContainText(
+    "5 posts you liked."
+  );
+  await expect(page.getByRole("status")).toContainText("no ANTHROPIC_API_KEY is configured");
+});
+
+test("the audit renders Claude results and failures (Claude mocked)", async ({ page }) => {
   let respondWithError = false;
   await page.route("**/audit", (route) =>
     respondWithError
-      ? route.fulfill({ status: 502, json: { detail: "Feed audit failed" } })
+      ? route.fulfill({ status: 502, json: { detail: "Bad gateway" } })
       : route.fulfill({
-          json: {
-            metrics: {
-              diversity_score: 100,
-              concentration_score: 0,
-              dominant_topic: "urbanism",
-              top_topics: [{ topic: "urbanism", share: 33.3 }],
-              interaction_count: 1,
-            },
+          json: auditResponse({
             ai_analysis: {
               summary: "Mocked interpretation.",
               dominant_patterns: ["Mocked pattern"],
-              narrowing_level: "low",
               user_reflection: "Mocked reflection?",
               suggested_action: "Mocked action.",
             },
-          },
+          }),
         })
   );
   await open(page);
@@ -142,6 +155,7 @@ test("the audit renders results and failures (Claude mocked)", async ({ page }) 
   await page.getByRole("button", { name: "Audit my algorithm" }).click();
   await expect(page.getByText("Mocked interpretation.")).toBeVisible();
 
+  // A transport-level failure (not a Claude failure, which returns 200).
   respondWithError = true;
   await actAndWaitForNextPost(page, "Skip");
   await traceButton(page).click();

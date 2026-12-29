@@ -199,6 +199,32 @@ describe("Home page", () => {
     );
   });
 
+  it("shows the metrics when Claude is not configured, without an error", async () => {
+    mockBackend({
+      recommend: [ok(coldStartResponse()), ok(afterLikeResponse())],
+      audit: [
+        ok(
+          auditResponse({
+            ai_status: "not_configured",
+            ai_analysis: null,
+            ai_message: "Claude interpretation is off because no ANTHROPIC_API_KEY is configured.",
+          })
+        ),
+      ],
+    });
+    await renderLoaded();
+    await userEvent.click(screen.getByRole("button", { name: "Like" }));
+    await postHeading(BOSTON.title);
+
+    await userEvent.click(screen.getByRole("button", { name: "Audit my algorithm" }));
+
+    expect(await screen.findByRole("region", { name: "Feed narrowing" })).toHaveTextContent("high");
+    expect(screen.getByRole("status")).toHaveTextContent("no ANTHROPIC_API_KEY");
+    expect(
+      screen.queryByText("Something went wrong while auditing the feed.")
+    ).not.toBeInTheDocument();
+  });
+
   it("asks for interactions before auditing an empty history", async () => {
     const { fetchMock } = mockBackend({ recommend: [ok(coldStartResponse())] });
     await renderLoaded();

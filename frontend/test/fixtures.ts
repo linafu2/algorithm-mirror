@@ -3,6 +3,7 @@
 
 import type {
   AuditResponse,
+  FeedMetrics,
   InteractionImpact,
   Post,
   RecommendationTrace,
@@ -186,26 +187,112 @@ export function exhaustedResponse(): RecommendResponse {
   });
 }
 
-export function auditResponse(): AuditResponse {
+// Metrics copied from backend/audit.py output for the history
+// like 1, like 9, skip 14, like 2, like 11, not_interested 7.
+export function auditMetrics(): FeedMetrics {
   return {
-    metrics: {
-      diversity_score: 100,
-      concentration_score: 0,
-      dominant_topic: "urbanism",
-      top_topics: [
-        { topic: "urbanism", share: 33.3 },
-        { topic: "transportation", share: 33.3 },
-        { topic: "policy", share: 33.3 },
+    interaction_count: 6,
+    catalog_topic_count: 19,
+    exposure: {
+      post_count: 6,
+      min_posts: 5,
+      sufficient_data: true,
+      topics: [
+        { topic: "lifestyle", share: 25.0, post_count: 3 },
+        { topic: "fashion", share: 16.7, post_count: 2 },
+        { topic: "transportation", share: 16.7, post_count: 3 },
+        { topic: "urbanism", share: 16.7, post_count: 3 },
+        { topic: "policy", share: 11.1, post_count: 2 },
+        { topic: "fitness", share: 8.3, post_count: 1 },
+        { topic: "politics", share: 5.6, post_count: 1 },
       ],
-      interaction_count: 1,
+      dominant_topic: "lifestyle",
+      dominant_share: 25.0,
+      effective_topics: 6.39,
     },
+    liked: {
+      post_count: 4,
+      min_posts: 3,
+      sufficient_data: true,
+      topics: [
+        { topic: "fashion", share: 25.0, post_count: 2 },
+        { topic: "lifestyle", share: 25.0, post_count: 2 },
+        { topic: "policy", share: 16.7, post_count: 2 },
+        { topic: "transportation", share: 16.7, post_count: 2 },
+        { topic: "urbanism", share: 16.7, post_count: 2 },
+      ],
+      dominant_topic: "fashion",
+      dominant_share: 25.0,
+      effective_topics: 4.9,
+    },
+    narrowing: {
+      level: "high",
+      more_varied_random_pct: 99.8,
+      random_median_effective_topics: 11.12,
+      baseline_samples: 2000,
+      baseline_seed: 0,
+      thresholds: { high: 90.0, moderate: 70.0 },
+      reason: null,
+    },
+    limitations: [
+      "Topics are the catalog's hand-assigned tags; they are a simplification of what posts are about.",
+      "These metrics describe this simulated session only. They do not describe your real interests or any real platform.",
+    ],
+  };
+}
+
+// A one-interaction history: too little data for spread or narrowing.
+export function smallAuditMetrics(): FeedMetrics {
+  return {
+    interaction_count: 1,
+    catalog_topic_count: 19,
+    exposure: {
+      post_count: 1,
+      min_posts: 5,
+      sufficient_data: false,
+      topics: [
+        { topic: "policy", share: 33.3, post_count: 1 },
+        { topic: "transportation", share: 33.3, post_count: 1 },
+        { topic: "urbanism", share: 33.3, post_count: 1 },
+      ],
+      dominant_topic: "policy",
+      dominant_share: 33.3,
+      effective_topics: null,
+    },
+    liked: {
+      post_count: 0,
+      min_posts: 3,
+      sufficient_data: false,
+      topics: [],
+      dominant_topic: null,
+      dominant_share: null,
+      effective_topics: null,
+    },
+    narrowing: {
+      level: null,
+      more_varied_random_pct: null,
+      random_median_effective_topics: null,
+      baseline_samples: 2000,
+      baseline_seed: 0,
+      thresholds: { high: 90.0, moderate: 70.0 },
+      reason: "Needs at least 5 posts; 1 so far.",
+    },
+    limitations: ["These metrics describe this simulated session only."],
+  };
+}
+
+export function auditResponse(overrides: Partial<AuditResponse> = {}): AuditResponse {
+  return {
+    metrics: auditMetrics(),
     ai_analysis: {
-      summary: "Your simulated profile leans toward urbanism content.",
-      dominant_patterns: ["One like shaped three tags at once"],
-      narrowing_level: "low",
-      user_reflection: "Does one like reflect a lasting interest?",
+      summary: "Your simulated feed narrowed toward lifestyle and urbanism content.",
+      dominant_patterns: ["Four likes reinforced overlapping tags"],
+      user_reflection: "Does liking similar posts reflect a lasting interest?",
       suggested_action: "Try liking a post from a different topic.",
     },
+    ai_status: "ok",
+    ai_message: null,
+    ...overrides,
   };
 }
 
