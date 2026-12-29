@@ -62,6 +62,7 @@ Posts live in `backend/catalog.py` as the `POSTS` list. Edit titles, tags, tone,
 algorithm-mirror/
 ├── backend/
 │   ├── main.py          # FastAPI routes, request validation
+│   ├── config.py        # Environment settings (ALLOWED_ORIGINS)
 │   ├── catalog.py       # POSTS content library (mock posts)
 │   ├── signals.py       # Action types + feedback weights (single source of truth)
 │   ├── recommender.py   # Profile building, scoring, ranking (the only scoring code)
@@ -70,7 +71,13 @@ algorithm-mirror/
 │   ├── llm.py           # Claude structured output for feed audit
 │   └── tests/           # Unit, API integration, golden regression fixtures
 ├── frontend/
-│   └── app/page.tsx     # Feed UI, sidebar, deep-dive panels
+│   ├── app/page.tsx     # Page layout: wires hooks to components
+│   ├── hooks/           # useFeedSession (recommendations), useFeedAudit (audit)
+│   ├── components/      # Feed, UserModel, RecommendationTrace, InteractionImpact,
+│   │                    # CandidateRanking, FeedAudit, DeepDive, ...
+│   ├── lib/             # api.ts (typed client), types.ts (API contracts), format.ts
+│   ├── test/            # Shared test fixtures
+│   └── e2e/             # Playwright full-stack smoke test
 └── README.md
 ```
 
@@ -107,7 +114,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The frontend expects the API at `http://localhost:8000`.
+Open [http://localhost:3000](http://localhost:3000). The frontend calls the API at `http://localhost:8000` by default.
 
 ## API endpoints
 
@@ -130,16 +137,43 @@ ANTHROPIC_API_KEY=your_key_here
 - **Feed, profile, trace** — work without a key
 - **Feed audit (AI section)** — requires a key (`langchain-anthropic` is installed by `requirements.txt`)
 
+Optional settings (see `backend/.env.example` and `frontend/.env.example`):
+
+| Variable | Where | Default | Purpose |
+|----------|-------|---------|---------|
+| `ALLOWED_ORIGINS` | `backend/.env` | `http://localhost:3000` | Comma-separated browser origins allowed by CORS. `*` is rejected. |
+| `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | `http://localhost:8000` | Backend URL. Inlined at build time: rebuild or restart `npm run dev` after changing it. |
+
 Interaction histories are validated: unknown actions, unknown post IDs, and
 duplicate posts are rejected with HTTP 422.
 
 ## Tests
+
+Backend (unit + API integration):
 
 ```bash
 cd backend
 source venv/bin/activate
 pip install -r requirements-dev.txt   # first time: adds pytest
 pytest -v
+```
+
+Frontend (component + page integration, network mocked):
+
+```bash
+cd frontend
+npm test
+```
+
+End-to-end smoke test (real backend + production frontend build; `/audit` is
+mocked in the browser, so no API key is used). Playwright starts both servers:
+
+```bash
+cd frontend
+npx playwright install chromium        # first time only
+npm run test:e2e
+# Options: BACKEND_PYTHON=/path/to/python (default ../backend/venv/bin/python)
+#          PLAYWRIGHT_CHANNEL=chrome     (use an installed Chrome)
 ```
 
 `tests/fixtures/golden_sequences.json` records the posts served by the
@@ -150,4 +184,4 @@ ranking change (and bump `SCORING_VERSION` in `recommender.py`).
 ## Stack
 
 - **Backend:** Python, FastAPI, Anthropic SDK, LangChain (audit)
-- **Frontend:** Next.js, React, Tailwind CSS
+- **Frontend:** Next.js, React, Tailwind CSS, Vitest + Testing Library, Playwright

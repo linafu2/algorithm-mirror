@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from audit import build_feed_metrics
 from catalog import POSTS
+from config import parse_allowed_origins
 from llm import generate_feed_audit
 from rec_trace import build_recommendation_trace
 from signals import ActionType
@@ -22,7 +23,8 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    # Comma-separated exact origins; defaults to http://localhost:3000.
+    allow_origins=parse_allowed_origins(os.getenv("ALLOWED_ORIGINS")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

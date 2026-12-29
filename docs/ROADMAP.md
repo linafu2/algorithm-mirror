@@ -4,7 +4,7 @@ Progress against [`PROJECT_SPEC.md`](PROJECT_SPEC.md). Status reflects **verifie
 
 Legend: ✅ done · 🟡 partial · ❌ not started · 🐞 implemented but buggy
 
-_Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Backend: 121/121 tests passing. Frontend: `tsc` clean, `eslint` 0 errors, production build OK, and a 26-check headless-browser workflow passing (run manually; not yet in the repo, see M1.2)._
+_Last updated: 2026-12-28, after M1.2 on `feature/m1.2-frontend-structure` (stacked on M1.1). Backend: 131/131 pytest. Frontend: 40/40 Vitest, 6/6 Playwright end-to-end, `tsc` clean, `eslint` 0 errors, production build OK with no warnings._
 
 ---
 
@@ -12,7 +12,7 @@ _Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Bac
 
 | Phase | Status | Summary |
 |---|---|---|
-| 1 — Recommendation Trace & Interaction Impact | 🟡 → nearly ✅ | Single scoring path, serve-time snapshots, edge cases, and tests done (M1.1). Remaining: frontend tests and component structure (M1.2). |
+| 1 — Recommendation Trace & Interaction Impact | ✅ | Single scoring path and serve-time snapshots (M1.1); componentized UI with unit, integration, and end-to-end tests (M1.2) |
 | 2 — Real video content | ❌ | 16 mock text posts in `catalog.py` |
 | 3 — Behavioral signals | ❌ | Explicit actions only; `signals.py` is the extension point |
 | 4 — Ranking pipeline & controls | ❌ | Single heuristic; stage functions exist but aren't configurable |
@@ -21,7 +21,7 @@ _Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Bac
 | 7 — Learned neural recommender | ❌ | – |
 | 8 — Neural explainability | ❌ | Exact tag contributions exist for the heuristic only |
 | 9 — AI literacy & evaluation | ❌ | – |
-| 10 — Deployment & documentation | 🟡 | README current; the backend now installs and starts from requirements; URLs still hard-coded |
+| 10 — Deployment & documentation | 🟡 | README current; clean install works; API URL and CORS origins configurable by environment. No deployment config, CI, or privacy disclosures yet. |
 
 ### Phase 1 checklist
 
@@ -34,7 +34,7 @@ _Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Bac
 | Compare future candidate scores and ranks before and after | ✅ | `candidate_changes`; `test_impact_reports_rank_movement` |
 | Identical candidate pool for the comparison | ✅ | `test_impact_uses_identical_pool_before_and_after` |
 | Handle ties, negative scores, empty histories, exhausted feeds | ✅ | Unit and API tests for each; browser checks for cold-start and exhausted UI states |
-| Deterministic tests | ✅ | 121 backend tests, including a 63-session golden regression against the pre-refactor recommender |
+| Deterministic tests | ✅ | Backend: 131, including a 63-session golden regression. Frontend: 40 Vitest tests and a 6-test Playwright suite, with key guards mutation-checked. |
 
 **Acceptance criterion** ("users can observe the complete causal chain from an interaction to a profile update to a changed recommendation ranking"): **met** for the deterministic recommender. Verified in the browser: Like "Why cities should build more trains" → urbanism/transportation/policy 0→2 → "Why Boston keeps redesigning its streets" moves ↑7 and is served, with the snapshot naming it.
 
@@ -42,7 +42,7 @@ _Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Bac
 
 ## Milestones
 
-### M1.1 — One scoring path, and a trace of the served recommendation ✅ *complete (pending review and merge)*
+### M1.1 — One scoring path, and a trace of the served recommendation ✅ *complete (committed on its branch; pending merge)*
 
 - `signals.py` (single read-only weight table) and `recommender.py` (single ranking implementation, `(-score, post_id)` order on unrounded scores, `SCORING_VERSION`).
 - `catalog.py` extracted from `main.py`.
@@ -52,13 +52,14 @@ _Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Bac
 - `langchain-anthropic` added to requirements (the backend previously couldn't start from a clean install); `requirements-dev.txt` and `pytest.ini` added.
 - Tests: 9 → 121 backend tests. Golden-sequence regression; mutation-checked tie-break and no-rounding guards.
 
-### M1.2 — Frontend structure and test harness *(next)*
+### M1.2 — Frontend structure and test harness ✅ *complete (pending review)*
 
-- Split `page.tsx` into `UserModel`, `RecommendationTrace`, `InteractionImpact`, `CandidateRanking`, and `FeedAudit` components, plus `lib/api.ts` (typed client, `NEXT_PUBLIC_API_URL`) and `types.ts`.
-- Add Vitest + React Testing Library: component tests for cold-start, normal, exhausted, and error states.
-- Turn the M1.1 browser workflow into a committed Playwright smoke test (or document it as a manual script).
-- Guard the audit against stale responses; fix action-button overflow at mobile widths.
-- Read the CORS origin from an environment variable.
+- `page.tsx` (~860 lines) is now a ~50-line layout. `hooks/useFeedSession` and `hooks/useFeedAudit` own state; `components/` has 8 presentational components; `lib/api.ts` is a typed client (`NEXT_PUBLIC_API_URL`); `lib/types.ts` holds the backend contract types.
+- Stale audit responses can't be shown (results keyed by history length); the Deep dive panel resets whenever a new post is served.
+- Action buttons wrap at narrow widths, verified at 320px (WCAG Reflow).
+- Backend: `ALLOWED_ORIGINS` (validated; `*` rejected) in a new `config.py`.
+- Tooling: Vitest + Testing Library (40 tests), Playwright (6 tests; starts both servers; `/audit` mocked), `@types/node` aligned to Node 24, `turbopack.root` pinned.
+- Labelled regions (`aria-label`), `role="alert"` for errors, `aria-pressed` on view toggles, `aria-current` on the served row.
 
 ### M1.3 — Feed Audit correctness and Claude consolidation *(planned; Phase 5 groundwork)*
 
@@ -80,5 +81,5 @@ _Last updated: 2026-12-28, after M1.1 on `feature/m1.1-scoring-consistency`. Bac
 
 - Delete or archive the stale remote branches `feature/feed-audit` (unrelated history) and `feature/recommendation-trace` (editor config only). Requires owner approval.
 - `docs/recommendation-research.md` is empty. Populate it with the spec's evidence taxonomy (platform docs / published research / design choices / measured results).
-- Add CI (pytest, tsc, eslint, build) after M1.2.
+- Add CI running pytest, `npm test`, `tsc`, `eslint`, `next build`, and Playwright. All of these now run locally from documented commands.
 - `anyio`'s pytest plugin emits a `PytestRemovedIn10Warning` under pytest 9 (third-party; harmless until pytest 10).
