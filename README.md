@@ -10,7 +10,7 @@ This is currently a **simplified simulation** for algorithmic literacy, not a re
 
 ### Feed
 
-- Browse 16 mock posts at [http://localhost:3000](http://localhost:3000)
+- Browse the feed at [http://localhost:3000](http://localhost:3000): 16 mock text posts, plus any curated TikTok videos, which play in TikTok's official embedded player (see [Content](#content))
 - **Like**, **Skip**, or **Not interested** on each post
 - Get the next recommendation from a deterministic tag-scoring engine
 
@@ -70,8 +70,9 @@ Posts live in `backend/catalog.py` as the `POSTS` list. Edit titles, tags, tone,
 algorithm-mirror/
 ├── backend/
 │   ├── main.py          # FastAPI routes, request validation
-│   ├── config.py        # Environment settings (ALLOWED_ORIGINS)
-│   ├── catalog.py       # POSTS content library (mock posts)
+│   ├── config.py        # Environment settings (ALLOWED_ORIGINS, CLAUDE_MODEL)
+│   ├── catalog.py       # Content library: mock posts + validated video loader
+│   ├── content/         # tiktok_videos.json: curated video metadata
 │   ├── signals.py       # Action types + feedback weights (single source of truth)
 │   ├── recommender.py   # Profile building, scoring, ranking (the only scoring code)
 │   ├── rec_trace.py     # Trace snapshot, reason text, interaction impact
@@ -82,12 +83,24 @@ algorithm-mirror/
 │   ├── app/page.tsx     # Page layout: wires hooks to components
 │   ├── hooks/           # useFeedSession (recommendations), useFeedAudit (audit)
 │   ├── components/      # Feed, UserModel, RecommendationTrace, InteractionImpact,
-│   │                    # CandidateRanking, FeedAudit, DeepDive, ...
-│   ├── lib/             # api.ts (typed client), types.ts (API contracts), format.ts
+│   │                    # CandidateRanking, FeedAudit, DeepDive, TikTokPlayer, ...
+│   ├── lib/             # api.ts (typed client), types.ts (API contracts), format.ts,
+│   │                    # tiktok.ts (embed player URL + message filter)
 │   ├── test/            # Shared test fixtures
 │   └── e2e/             # Playwright full-stack smoke test
 └── README.md
 ```
+
+## Content
+
+The feed combines two sources:
+
+- **16 mock text posts** (`backend/catalog.py`), kept as fallback content and as the fixed catalog the algorithm tests run on.
+- **Curated TikTok videos** (`backend/content/tiktok_videos.json`). Only metadata is stored: the video ID, a canonical URL, the creator's username, and a curator-written title, topic tags, tone and intensity. Videos play in [TikTok's official Embed Player](https://developers.tiktok.com/doc/embed-player) and are never downloaded or rehosted. An unavailable video is replaced by an explanation and a link, and the feed keeps working.
+
+The file is validated at startup. To add videos, follow the curation guide in [`docs/tiktok-embed.md`](docs/tiktok-embed.md#4-curation-guide-adding-a-video), which also records what TikTok's documentation and terms say.
+
+Algorithm Mirror chooses videos with its own transparent rules. It does not use or imitate TikTok's recommendation algorithm.
 
 ## Run locally
 
@@ -153,6 +166,7 @@ Optional settings (see `backend/.env.example` and `frontend/.env.example`):
 |----------|-------|---------|---------|
 | `ALLOWED_ORIGINS` | `backend/.env` | `http://localhost:3000` | Comma-separated browser origins allowed by CORS. `*` is rejected. |
 | `CLAUDE_MODEL` | `backend/.env` | `claude-sonnet-5` | Model for the audit interpretation. |
+| `VIDEO_CATALOG_PATH` | `backend/.env` | `content/tiktok_videos.json` | Curated video file (relative to `backend/`). The end-to-end tests point it at an empty file. |
 | `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | `http://localhost:8000` | Backend URL. Inlined at build time: rebuild or restart `npm run dev` after changing it. |
 
 Interaction histories are validated: unknown actions, unknown post IDs, and

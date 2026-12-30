@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { auditResponse } from "../test/fixtures";
+import { auditResponse, coldStartResponse, TRAINS, VIDEO } from "../test/fixtures";
 
 /**
  * Full-stack smoke test of the core learning loop:
@@ -12,7 +12,7 @@ const AFTER_LIKE = "Why Boston keeps redesigning its streets";
 const CATALOG_SIZE = 16;
 
 const postHeading = (page: Page) => page.locator("article h2");
-const counter = (page: Page) => page.getByText(/Mock short-form post ·/);
+const counter = (page: Page) => page.getByText(/(Mock short-form post|TikTok video) · \d+ of/);
 const traceButton = (page: Page) =>
   page.getByRole("button", { name: "Trace this recommendation" });
 const rankingRows = (page: Page) => page.getByTestId("ranking-row");
@@ -161,6 +161,58 @@ test("the audit renders Claude results and failures (Claude mocked)", async ({ p
   await traceButton(page).click();
   await page.getByRole("button", { name: "Audit my algorithm" }).click();
   await expect(alert(page, "Something went wrong while auditing")).toBeVisible();
+});
+
+// TikTok's player is replaced by a stub served at its real URL, so the app's
+// origin and source checks run as in production, and CI never contacts TikTok.
+async function stubTikTokPlayer(page: Page, script = "") {
+  await page.route("https://www.tiktok.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<body style="background:#222;color:#fff">stub player<script>${script}</script></body>`,
+    })
+  );
+}
+
+async function serveVideoFirst(page: Page) {
+  const bodies: unknown[] = [];
+  let calls = 0;
+  await page.route("**/recommend", (route) => {
+    bodies.push(route.request().postDataJSON());
+    const post = calls++ === 0 ? VIDEO : TRAINS;
+    return route.fulfill({ json: { ...coldStartResponse(), next_post: post } });
+  });
+  return bodies;
+}
+
+test("a video post plays in TikTok's embedded player", async ({ page }) => {
+  await stubTikTokPlayer(page);
+  await serveVideoFirst(page);
+  await page.goto("/");
+
+  const player = page.getByTitle(`TikTok video by @scout2015: ${VIDEO.title}`);
+  await expect(player).toHaveAttribute("src", /\/player\/v1\/6718335390845095173\?rel=0/);
+  await expect(player.contentFrame().getByText("stub player")).toBeVisible();
+  await expect(page.getByText("Loading video...")).toBeHidden();
+  await expect(page.getByRole("link", { name: "@scout2015 on TikTok" })).toBeVisible();
+  await expect(page.getByText(/not TikTok.s algorithm/)).toBeVisible();
+});
+
+test("an unavailable video falls back without blocking the feed", async ({ page }) => {
+  await stubTikTokPlayer(
+    page,
+    `parent.postMessage({"x-tiktok-player": true, type: "onPlayerError",
+       value: {errorCode: 1001, errorType: "INVALID_VIDEO"}}, "*");`
+  );
+  const bodies = await serveVideoFirst(page);
+  await page.goto("/");
+
+  await expect(page.getByText("This video is unavailable.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open on TikTok" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Like", exact: true }).click();
+  await expect(postHeading(page)).toHaveText(TRAINS.title);
+  expect((bodies[1] as { post_id: number }[]).map((i) => i.post_id)).toEqual([VIDEO.id]);
 });
 
 test("@mobile layout keeps controls inside their containers at 320px", async ({ page }) => {

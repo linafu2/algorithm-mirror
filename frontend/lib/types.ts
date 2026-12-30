@@ -1,8 +1,16 @@
 // TypeScript mirror of the backend's response contracts.
-// Source of truth: backend/main.py (routes), backend/rec_trace.py (trace,
+// Source of truth: backend/main.py (routes), backend/catalog.py (posts), backend/rec_trace.py (trace,
 // reason, impact), backend/audit.py (metrics), backend/llm.py (FeedAudit).
 
 export type ActionType = "like" | "skip" | "not_interested";
+
+// Where a video post's video lives (backend/catalog.py TikTokMedia).
+export type Media = {
+  provider: "tiktok";
+  video_id: string; // a string on purpose: TikTok IDs exceed Number.MAX_SAFE_INTEGER
+  creator: string; // TikTok username, without "@"
+  source_url: string; // canonical https://www.tiktok.com/@creator/video/id
+};
 
 export type Post = {
   id: number;
@@ -10,6 +18,7 @@ export type Post = {
   tags: string[];
   tone: string;
   intensity: number;
+  media?: Media; // absent for the mock text posts
 };
 
 export type Interaction = {

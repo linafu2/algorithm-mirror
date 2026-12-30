@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { TRAINS } from "@/test/fixtures";
+import { TRAINS, VIDEO } from "@/test/fixtures";
 
 import { Feed } from "./Feed";
 
@@ -59,5 +59,28 @@ describe("Feed", () => {
   it("announces errors", () => {
     render(<Feed {...base} error="Something went wrong" />);
     expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong");
+  });
+
+  it("renders a mock post as a text card without a player", () => {
+    render(<Feed {...base} />);
+    expect(screen.getByText(/Mock short-form post · 2 of 16/)).toBeInTheDocument();
+    expect(screen.queryByTitle(/TikTok video by/)).not.toBeInTheDocument();
+  });
+
+  it("renders a video post with the player, attribution, and a data disclosure", () => {
+    render(<Feed {...base} post={VIDEO} />);
+
+    expect(screen.getByText(/TikTok video · 2 of 16/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: VIDEO.title })).toBeInTheDocument();
+    expect(screen.getByTitle(`TikTok video by @scout2015: ${VIDEO.title}`)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "@scout2015 on TikTok" })).toHaveAttribute(
+      "href",
+      VIDEO.media!.source_url
+    );
+    expect(screen.getByRole("link", { name: "Privacy Policy" })).toBeInTheDocument();
+    expect(screen.getByText(/not TikTok.s algorithm/)).toBeInTheDocument();
+    // Topics and actions stay available, so a broken video never blocks the feed.
+    expect(screen.getByText("#urbanism")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Like" })).toBeEnabled();
   });
 });
