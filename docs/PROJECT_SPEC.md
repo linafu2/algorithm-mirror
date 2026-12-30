@@ -14,6 +14,8 @@ The platform should demonstrate that recommendation systems predict behavior rat
 
 Algorithm Mirror is inspired by publicly documented recommendation systems, including TikTok's published recommendation factors and ByteDance's Monolith research. It must never claim to reproduce or expose TikTok's proprietary production algorithm.
 
+Algorithm Mirror studies TikTok's recommendations only through TikTok's own published documentation, published research, public research datasets, and data that users choose to export and donate themselves; it does not use automated accounts, scraping, or unofficial APIs. Evidence is maintained in `docs/recommendation-research.md`.
+
 ## Project Goals
 
 The final project should demonstrate excellence across three dimensions:
