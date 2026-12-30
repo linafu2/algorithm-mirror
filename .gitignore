@@ -28,3 +28,6 @@ __pycache__/
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+# Playwright
+frontend/playwright-report/
+frontend/test-results/
