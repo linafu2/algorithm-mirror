@@ -2,7 +2,7 @@
 
 This document describes the architecture **as it exists today**, the known problems with it, and the direction it is moving toward under [`PROJECT_SPEC.md`](PROJECT_SPEC.md). Update it whenever an architectural decision changes.
 
-_State described: branch `feature/m1.4-ci` (Milestones M1.1–M1.4). The original audit findings for `main` @ `a1219ac` are kept in §3, each marked as resolved or open._
+_State described: branch `feature/m2.1-tiktok-embeds` (M1.1–M1.4 merged; M2.1 in review). The original audit findings for `main` @ `a1219ac` are kept in §3, each marked as resolved or open._
 
 ---
 
@@ -25,7 +25,7 @@ _State described: branch `feature/m1.4-ci` (Milestones M1.1–M1.4). The origina
 ┌───────────────────────────────────── backend (FastAPI) ──────────────────────────────────┐
 │ main.py         routes + Pydantic schemas + validate_interactions (422 on bad history)   │
 │ config.py       parse_allowed_origins, parse_claude_model (env → validated config)       │
-│ catalog.py      POSTS (16 mock posts)                                                    │
+│ catalog.py      POSTS = 16 mock posts + validated TikTok video metadata (content/*.json) │
 │ signals.py      ActionType, ACTION_WEIGHTS (read-only), action_weight()  ◄── single source│
 │ recommender.py  build_profile → eligible_posts → rank_candidates → recommend()           │
 │                 ScoredCandidate (TypedDict), Recommendation (frozen dataclass),          │
@@ -71,7 +71,7 @@ All three interaction endpoints share `validate_interactions`. A request gets HT
 
 ---
 
-## 2. Key design decisions (M1.1–M1.4)
+## 2. Key design decisions (M1.1–M2.1)
 
 ### 2.1 One scoring path; explanations are computed in the same pass as the decision
 
@@ -189,6 +189,21 @@ Instead, `narrowing_assessment` compares the user's exposure with **2,000 random
 - **Signal quality.** `forbidOnly` fails the run if a `test.only` is committed. Playwright retries once in CI, but a test that passes only on retry is still reported as "flaky", not hidden. On failure the Playwright traces are uploaded (7-day retention), so a CI-only failure can be replayed locally.
 - **Cost control.** `concurrency` cancels a run when a newer push arrives on the same branch or PR. Every job has a timeout (10, 10, and 15 minutes).
 
+### 2.17 Real videos through TikTok's official player (M2.1)
+
+Research, observed player behavior, terms notes and the curation guide are in [`tiktok-embed.md`](tiktok-embed.md).
+
+- **Content is data, validated at startup.** Video posts are curated in `backend/content/tiktok_videos.json` and validated by Pydantic models (`VideoPost`, `TikTokMedia`) with `extra="forbid"`. The checks: numeric-string IDs, a canonical `source_url` that matches the creator and ID, lowercase unique tags, no post-ID collisions with the mock posts, and no repeated videos. A bad entry stops the app with the file and entry index, instead of failing later in the browser. A video post has the same fields as a mock post plus `media`, so the recommender, traces and audit work on videos unchanged. Scoring ignores `media` (tested).
+- **Video IDs are strings end to end.** TikTok IDs (~7×10¹⁸) exceed `Number.MAX_SAFE_INTEGER` (~9×10¹⁵). Parsed as numbers in the browser they would silently change, and the wrong video would play. The validator rejects numeric IDs.
+- **The mock posts stay** (spec: "preserve existing mock content as a fallback"). They are unchanged and remain in the catalog next to the videos. Whether they leave the served catalog once ~40 videos exist is a later decision.
+- **Tests don't depend on curated content.** An autouse fixture runs the API tests on `MOCK_POSTS` (the catalog the golden sequences were recorded on), and E2E starts the backend with `VIDEO_CATALOG_PATH` pointing at an empty file. Adding videos therefore can't break algorithm tests (shown by running the suite against an 18-post catalog: all pass; without the fixture, 66 fail). Video behavior has its own tests with fixture catalogs, and `test_shipped_video_file_is_valid…` validates the real file.
+- **"Loaded" and "broken" come from different signals.** The player sends `onPlayerReady` only after the viewer's first interaction (observed, §2 of the notes). So the component shows "Loading video..." until the iframe's `load` event and treats only an explicit `onPlayerError` (except 3002, autoplay blocked) as failure. There is no timeout, because one would mark working videos as broken.
+- **Strict message filter** (`lib/tiktok.ts`): the origin must be `https://www.tiktok.com`, `event.source` must be this player's iframe window (several players can't confuse each other), and the payload must be the documented `{"x-tiktok-player": true, type}` object. This rejects the player's own analytics strings and any message from another frame.
+- **Failure never blocks the feed.** On error, the player is replaced by an explanation and an "Open on TikTok" link, while the title, topics and actions stay. The user can still respond, and the session continues.
+- **Clarity about which algorithm is acting.** `rel=0` makes the player's end screen suggest the creator's own videos instead of TikTok-recommended ones. A notice under each video says Algorithm Mirror chose it with its own rules, not TikTok's algorithm. The same notice discloses that TikTok's player may collect data (Developer Terms III.2(c)) and links TikTok's Privacy Policy.
+- **No playback telemetry yet.** The player can report state and current time; recording them is Phase 3, after a review against the terms' profiling restriction.
+- **E2E uses a stub player at TikTok's real URL** (`page.route`). The browser enforces the real origin and frame boundaries, so the filter is tested as in production while CI never contacts TikTok. The real player was checked manually: a working video, an invalid ID (real `onPlayerError` → fallback), and 1280px / 320px layouts with no overflow.
+
 ---
 
 ## 3. Audit findings and status
@@ -224,7 +239,7 @@ The target is a **modular monolith** (per spec). Modules are introduced only whe
 
 ```
 backend/
-  catalog.py      ✅ content library (mock now; curated video metadata in Phase 2)
+  catalog.py      ✅ content library: mock posts + validated video metadata (M2.1); ~40 videos next
   signals.py      ✅ action types + weights; extended with implicit signals and a
                      configurable feedback-weighting function in Phase 3
   recommender.py  ✅ profile → eligibility → scoring → ranking → selection;
@@ -236,7 +251,7 @@ backend/
 frontend/
   app/page.tsx    ✅ layout only
   hooks/          ✅ useFeedSession, useFeedAudit
-  components/     ✅ Feed (→ VideoFeed/VideoPlayer in Phase 2), UserModel, RecommendationTrace,
+  components/     ✅ Feed, TikTokPlayer (M2.1), UserModel, RecommendationTrace,
                      InteractionImpact, CandidateRanking, FeedAudit, DeepDive; later phases add
                      BehavioralSignals, AlgorithmControls, CounterfactualComparison, LiteracyAssessment
   lib/            ✅ api.ts (typed client, NEXT_PUBLIC_API_URL), types.ts, format.ts
@@ -264,4 +279,8 @@ frontend/
 | D16 | Spread = effective number of topics; concentration score dropped | ✅ M1.3 | Interpretable unit; concentration was 100 − diversity, not a second measurement (§2.12) |
 | D17 | Summary statistics withheld below 5 exposures / 3 likes; narrowing not measured above 75% of catalog | ✅ M1.3 | Small or exhausted samples produce numbers that look meaningful but aren't (§2.14) |
 | D18 | Tests clear `ANTHROPIC_API_KEY` by default | ✅ M1.3 | `llm.py` loads `backend/.env`; without this, a developer's key would make tests call and bill Claude |
-| D19 | GitHub Actions CI with three jobs: backend matrix, frontend checks, then E2E; read-only token, no secrets | ✅ M1.4 (first hosted run pending) | Every documented check runs on every PR; the hermetic tests mean CI needs no API key (§2.16) |
+| D19 | GitHub Actions CI with three jobs: backend matrix, frontend checks, then E2E; read-only token, no secrets | ✅ M1.4 (passing on GitHub Actions) | Every documented check runs on every PR; the hermetic tests mean CI needs no API key (§2.16) |
+| D20 | Embed Player only (not oEmbed); metadata curated by hand in validated JSON; nothing downloaded | ✅ M2.1 | oEmbed is being deprecated; the terms prohibit scraping; the spec forbids rehosting (§2.17) |
+| D21 | TikTok video IDs are strings everywhere | ✅ M2.1 | They exceed JavaScript's exact integer range |
+| D22 | Algorithm tests pinned to `MOCK_POSTS`; E2E runs with an empty video catalog | ✅ M2.1 | Curated content must not change algorithm tests or make CI depend on TikTok |
+| D23 | Player "loaded" = iframe `load`; "broken" = `onPlayerError` only; no ready timeout | ✅ M2.1 | `onPlayerReady` arrives only after user interaction (observed) |

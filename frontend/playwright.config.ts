@@ -51,7 +51,9 @@ export default defineConfig({
       command: `${backendPython} -m uvicorn main:app --port 8000`,
       cwd: "../backend",
       // python-dotenv does not override variables that are already set.
-      env: { ANTHROPIC_API_KEY: "" },
+      // An empty video catalog keeps these tests independent of curated
+      // content (and of TikTok's servers); video UI is tested with stubs.
+      env: { ANTHROPIC_API_KEY: "", VIDEO_CATALOG_PATH: "tests/fixtures/no_videos.json" },
       url: "http://127.0.0.1:8000/posts",
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

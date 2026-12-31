@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 import llm
 import main
 from audit import build_feed_metrics
-from catalog import POSTS
+from catalog import MOCK_POSTS as POSTS  # algorithm tests use the fixed mock catalog
 from config import DEFAULT_CLAUDE_MODEL
 from llm import FeedAudit
 

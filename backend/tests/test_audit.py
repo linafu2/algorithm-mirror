@@ -17,7 +17,7 @@ from audit import (
     summarize_posts,
     topic_distribution,
 )
-from catalog import POSTS
+from catalog import MOCK_POSTS as POSTS  # algorithm tests use the fixed mock catalog
 from recommender import recommend
 
 

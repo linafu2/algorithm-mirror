@@ -35,6 +35,22 @@ export const CAT: Post = {
   intensity: 1,
 };
 
+// A video post. The ID is TikTok's own documentation example; it's far above
+// Number.MAX_SAFE_INTEGER, which is why IDs are strings.
+export const VIDEO: Post = {
+  id: 101,
+  title: "Why some cities paint bike lanes green",
+  tags: ["urbanism", "transportation"],
+  tone: "educational",
+  intensity: 2,
+  media: {
+    provider: "tiktok",
+    video_id: "6718335390845095173",
+    creator: "scout2015",
+    source_url: "https://www.tiktok.com/@scout2015/video/6718335390845095173",
+  },
+};
+
 export function candidate(
   post: Post,
   profile: Record<string, number> = {}
